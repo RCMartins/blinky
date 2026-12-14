@@ -42,7 +42,11 @@ jobs:
         run: |
           export COURSIER_CACHE="$RUNNER_TEMP/blinky-snapshot-cache"
           coordinates=$(sbt --batch --no-colors 'print core / version' 'print core / scalaBinaryVersion')
-          version=$(printf '%s\n' "$coordinates" | grep -Ex '[0-9][^[:space:]]*-SNAPSHOT')
+          version=$(printf '%s\n' "$coordinates" | grep -Ex '[0-9]+\.[0-9]+\.[^[:space:]]+')
+          if [[ "$version" != *-SNAPSHOT ]]; then
+            echo "Skipping snapshot verification for release version $version"
+            exit 0
+          fi
           scala_binary_version=$(printf '%s\n' "$coordinates" | grep -Ex '[0-9]+\.[0-9]+')
           artifact="com.github.rcmartins:blinky_${scala_binary_version}:${version}"
           for delay in 0 5 15 30; do
@@ -56,6 +60,9 @@ jobs:
 
   docs:
     name: Deploy docs
+    needs: publish
+    # Tag builds advertise the tagged release in the installation instructions.
+    if: ${{ !cancelled() && (github.ref_type == 'branch' || needs.publish.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
