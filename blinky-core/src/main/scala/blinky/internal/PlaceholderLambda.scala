@@ -18,9 +18,9 @@ private[internal] object PlaceholderLambda {
     }
 
     def supportedInfix(infix: Term.ApplyInfix): Boolean =
-      infix match {
-        case Term.ApplyInfix.After_4_6_0(lhs, op, Nil, rhs :: Nil) =>
-          operators(op.value) && operand(lhs) && operand(rhs)
+      (infix.targClause.values, infix.argClause.values) match {
+        case (Nil, rhs :: Nil) =>
+          operators(infix.op.value) && operand(infix.lhs) && operand(rhs)
         case _ => false
       }
 
