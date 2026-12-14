@@ -36,26 +36,12 @@ inThisBuild(
     coverageEnabled := false,
     Test / fork := false,
     publish / skip := true,
-    publishTo := {
-      val nexus = "https://oss.sonatype.org/"
-      if (isSnapshot.value)
-        Some("snapshots" at nexus + "content/repositories/snapshots")
-      else
-        Some("releases" at nexus + "service/local/staging/deploy/maven2")
-    },
     versionScheme := Some("early-semver")
   )
 )
 
-credentials += Credentials(
-  "Sonatype Nexus Repository Manager",
-  "oss.sonatype.org",
-  sys.env.getOrElse("SONATYPE_USERNAME", ""),
-  sys.env.getOrElse("SONATYPE_PASSWORD", "")
-)
-
 val Versions = new {
-  val ZIO = "2.1.19"
+  val ZIO = "2.1.28"
 }
 
 lazy val stableVersion = Def.setting {
@@ -85,7 +71,7 @@ lazy val core =
         Seq(
           "ch.epfl.scala"        %% "scalafix-core" % V.scalafixVersion,
           "com.github.pathikrit" %% "better-files"  % "3.9.2",
-          "com.lihaoyi"          %% "os-lib"        % "0.10.0",
+          "com.lihaoyi"          %% "os-lib"        % "0.10.7",
           "dev.zio"              %% "zio-json"      % "0.7.43",
           "dev.zio"              %% "zio"           % Versions.ZIO,
           "dev.zio"              %% "zio-test"      % Versions.ZIO % "test",
@@ -133,10 +119,10 @@ lazy val cli =
       moduleName := "blinky-cli",
       libraryDependencies ++=
         Seq(
-          "com.softwaremill.quicklens" %% "quicklens"                  % "1.9.12",
-          "org.scalameta"              %% "metaconfig-typesafe-config" % "0.18.8",
-          "org.scalameta"              %% "metaconfig-core"            % "0.18.8",
-          "com.github.scopt"           %% "scopt"                      % "4.1.0",
+          "com.softwaremill.quicklens" %% "quicklens"                  % "1.9.15",
+          "org.scalameta"               %% "metaconfig-typesafe-config" % "0.18.8",
+          "org.scalameta"               %% "metaconfig-core"            % "0.18.8",
+          "com.github.scopt"           %% "scopt"                      % "4.2.0",
           "dev.zio"                    %% "zio"                        % Versions.ZIO,
           "dev.zio"                    %% "zio-test"                   % Versions.ZIO % "test",
           "dev.zio"                    %% "zio-test-sbt"               % Versions.ZIO % "test",

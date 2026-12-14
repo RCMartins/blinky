@@ -17,7 +17,7 @@ case class Mutant(
       diff = diff,
       fileName = fileName,
       original = original.syntax,
-      mutated = syntaxParens(mutated, needsParens)
+      mutated = PlaceholderLambda.render(original, mutated, needsParens)
     )
 
 }
