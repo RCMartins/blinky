@@ -60,7 +60,8 @@ class Blinky(config: BlinkyConfig) extends SemanticRule("Blinky") {
             needsParens &&
               !(Try(fileText.charAt(original.pos.start - 1)).toOption.contains('(') &&
                 Try(fileText.charAt(original.pos.end)).toOption.contains(')'))
-          (Patch.replaceTree(original, syntaxParens(mutatedStr, actualNeedsParens)), mutantSeq)
+          val replacement = PlaceholderLambda.render(original, mutatedStr, actualNeedsParens)
+          (Patch.replaceTree(original, replacement), mutantSeq)
         }
 
       val (finalPatch, mutantsFound): (Seq[Patch], Seq[Seq[Mutant]]) =
@@ -96,7 +97,7 @@ class Blinky(config: BlinkyConfig) extends SemanticRule("Blinky") {
     val pos = original.pos
     val input = pos.input.text
 
-    val mutatedSyntax = syntaxParens(mutated, needsParens)
+    val mutatedSyntax = PlaceholderLambda.render(original, mutated, needsParens)
     val mutatedInput = input.substring(0, pos.start) + mutatedSyntax + input.substring(pos.end)
 
     val gitDiff: String = calculateGitDiff(original, mutatedInput)
