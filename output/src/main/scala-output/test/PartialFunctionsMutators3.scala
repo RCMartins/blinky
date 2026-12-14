@@ -7,11 +7,11 @@ object PartialFunctionsMutators3 {
     n.toInt
   case n => n
 } else if (_root_.scala.sys.env.contains("BLINKY_MUTATION_2")) {
-  case n if n <= 2.0d =>
+  case n if n <= 2.0 =>
     n.toInt
   case n if false => n
 } else {
-  case n if n <= 2.0d =>
+  case n if n <= 2.0 =>
     n.toInt
   case n => n
 }).sum
