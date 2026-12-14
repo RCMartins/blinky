@@ -1,0 +1,30 @@
+name: Scala Steward auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  enable-auto-merge:
+    if: >-
+      github.event.pull_request.user.login == 'scala-steward' &&
+      github.event.pull_request.head.repo.full_name == 'scala-steward/blinky' &&
+      startsWith(github.event.pull_request.head.ref, 'update/') &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      # Use a dedicated token so a merge can trigger the push-based release.
+      - name: Enable squash auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.SCALA_STEWARD_AUTO_MERGE_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Configure the SCALA_STEWARD_AUTO_MERGE_TOKEN Actions secret."
+            exit 1
+          fi
+          gh pr merge "$PR_URL" --auto --squash --match-head-commit "$PR_HEAD"
