@@ -60,8 +60,7 @@ class FindMutations(activeMutators: Seq[Mutator], implicit val doc: SemanticDocu
       overrideOriginal: Option[Term] = None
   ): Seq[(Term, MutatedTerms)] =
     termMutations(term, mainTermsOnly = false).collect {
-      // Disable rules on Term.Placeholder until we can handle this case properly
-      case (original, _) if original.collect { case Term.Placeholder() => }.nonEmpty =>
+      case (original, _) if !PlaceholderLambda.canPatch(original) =>
         None
       case (original, mutatedTerms) if parensRequired && original == term =>
         Some((original, mutatedTerms.copy(needsParens = true)))

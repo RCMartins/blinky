@@ -1,3 +1,5 @@
+import scalafix.sbt.BuildInfo
+
 object SBTDefaults {
 
   lazy val defaultScalacFlags212: List[String] =
@@ -99,6 +101,7 @@ object SBTDefaults {
       "2.13.14" -> "0.12.1",
       "2.13.15" -> "0.13.0",
       "2.13.16" -> "0.14.3",
+      BuildInfo.scala213 -> BuildInfo.scalafixVersion,
     )
 
 }
