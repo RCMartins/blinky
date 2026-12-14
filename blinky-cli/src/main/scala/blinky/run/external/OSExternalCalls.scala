@@ -42,7 +42,10 @@ object OSExternalCalls extends ExternalCalls {
         )
     ) match {
       case Failure(exception) => Left(exception)
-      case Success(value)     => Right(value.out.text().trim)
+      case Success(value) =>
+        val output = value.out.text()
+        // Git emits NUL-terminated path lists. Keep whitespace in the first and last paths.
+        Right(if (output.endsWith("\u0000")) output else output.trim)
     }
 
   def makeTemporaryDirectory(): Either[Throwable, Path] =
