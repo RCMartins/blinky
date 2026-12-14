@@ -9,6 +9,14 @@ sidebar_label: Mutators
 Mutators are the transformations to the code that we want to apply.
 Because of several factors like time to run or importance we may want to enable/disable some available mutators.
 
+### Placeholder lambdas
+
+Blinky can rewrite simple placeholder lambdas and compound expressions like
+`_ + 6 * 3` built from literals, placeholders, and the supported infix operators
+`+`, `-`, `*`, `/`, `&&`, and `||`. The usual type and symbol checks for each
+mutator still apply. Typed placeholders, captured names, and nested placeholder
+lambdas remain outside this support.
+
 ## Available Mutators
 
 * [Literal Booleans](#literal-booleans)
