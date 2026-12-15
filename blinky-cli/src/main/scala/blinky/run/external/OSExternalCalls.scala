@@ -38,6 +38,7 @@ object OSExternalCalls extends ExternalCalls {
         .call(
           cwd = path,
           env = envArgs,
+          stderr = if (timeout.nonEmpty) os.Pipe else os.Inherit,
           timeout = timeout.getOrElse(-1L)
         )
     ) match {

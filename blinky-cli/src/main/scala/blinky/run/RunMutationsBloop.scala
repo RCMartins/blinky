@@ -38,6 +38,12 @@ object RunMutationsBloop extends MutationsRunner {
       path = projectPath
     )
 
+  // Bloop uses status 32 for both failed tests and test process errors.
+  override def isTestFailure(result: os.CommandResult): Boolean =
+    result.exitCode == 32 && outputLines(result).exists { line =>
+      line.trim.stripPrefix("[info]").trim == "Failed:"
+    }
+
   def cleanRunnerAfter(projectPath: Path, results: List[(Int, RunResult)]): Instruction[Unit] =
     when(results.exists(_._2 == RunResult.Timeout))(
       runBashEither("bloop exit", path = projectPath).flatMap {
