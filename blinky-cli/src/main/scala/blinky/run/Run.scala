@@ -190,7 +190,8 @@ class Run(runMutations: RunMutations, pwd: File) {
                       "-p"
                     ),
                     Map(
-                      "COURSIER_REPOSITORIES" -> "ivy2Local|sonatype:snapshots|sonatype:releases"
+                      "COURSIER_REPOSITORIES" -> ("ivy2Local|https://repo.maven.apache.org/maven2|" +
+                        "https://central.sonatype.com/repository/maven-snapshots/")
                     ),
                     path = projectRealPath
                   ).flatMap {
