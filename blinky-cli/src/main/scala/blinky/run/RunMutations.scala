@@ -21,39 +21,31 @@ class RunMutations(
       mutantsOutputFile: String,
       options: OptionsConfig,
   ): Instruction[ExitCode] =
-    for {
-      mutationReport <- readFile(Path(mutantsOutputFile)).flatMap {
-        case Left(_) =>
-          printErrorLine(
-            s"""Blinky failed to load mutants file:
-               |$mutantsOutputFile
-               |""".stripMargin
-          ).map(_ => Seq.empty[MutantFile])
-        case Right(fileData) =>
-          val (numerator, denominator) = options.multiRun
-          succeed(
-            fileData
-              .split("\n")
-              .filter(_.nonEmpty)
-              .map(_.fromJson[MutantFile])
-              .toSeq
-              .collect {
-                case Right(mutant) if (mutant.id % denominator) == (numerator - 1) =>
-                  mutant
-              }
-          )
-      }
-      numberOfMutants = mutationReport.size
-      _ <- {
-        val numberOfFilesWithMutants = mutationReport.map(_.fileName).distinct.size
-        printLine(s"$numberOfMutants mutants found in $numberOfFilesWithMutants scala files.")
-      }
-      testResult <-
-        if (numberOfMutants == 0)
-          printLine("Try changing the mutation settings.").map(_ => ExitCode.success)
-        else
-          initializeRunMutations(projectPath, options, mutationReport)
-    } yield testResult
+    readFile(Path(mutantsOutputFile)).flatMap {
+      case Left(error) =>
+        printErrorLine(s"Blinky failed to load mutants file $mutantsOutputFile: $error")
+          .map(_ => ExitCode.failure)
+      case Right(data) =>
+        RunMutations.parseManifest(data) match {
+          case Left(error) =>
+            printErrorLine(s"Invalid mutants file $mutantsOutputFile: $error").map(_ =>
+              ExitCode.failure
+            )
+          case Right(allMutants) =>
+            val (numerator, denominator) = options.multiRun
+            val selected = allMutants.filter(_.id % denominator == numerator - 1)
+            val fileCount = selected.map(_.fileName).distinct.size
+            printLine(s"${selected.size} mutants found in $fileCount scala files.").flatMap { _ =>
+              if (selected.nonEmpty)
+                initializeRunMutations(projectPath, options, selected)
+              else if (allMutants.isEmpty && options.failOnMinimum)
+                printErrorLine("Cannot evaluate the mutation score without mutants.")
+                  .map(_ => ExitCode.failure)
+              else
+                printLine("No mutants selected for this run.").map(_ => ExitCode.success)
+            }
+        }
+    }
 
   private def initializeRunMutations(
       projectPath: Path,
@@ -271,6 +263,20 @@ class RunMutations(
 }
 
 object RunMutations {
+
+  private[run] def parseManifest(data: String): Either[String, List[MutantFile]] =
+    data.linesIterator.zipWithIndex
+      .filterNot(_._1.trim.isEmpty)
+      .foldLeft[Either[String, List[MutantFile]]](Right(Nil)) { case (result, (line, index)) =>
+        result.flatMap { mutants =>
+          line
+            .fromJson[MutantFile]
+            .left
+            .map(error => s"line ${index + 1}: $error")
+            .map(_ :: mutants)
+        }
+      }
+      .map(_.reverse)
 
   def live: ZLayer[MutationsRunner with PrettyDiff, Nothing, RunMutations] =
     ZLayer(

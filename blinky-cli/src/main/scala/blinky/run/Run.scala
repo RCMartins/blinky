@@ -73,161 +73,160 @@ class Run(runMutations: RunMutations, pwd: File) {
       cloneProjectBaseFolder: Path,
       projectRealPath: Path
   ): Instruction[ExitCode] =
-    for {
-      // TODO check for errors
-      _ <- makeDirectory(cloneProjectBaseFolder)
+    requireSuccess("create the project directory", makeDirectory(cloneProjectBaseFolder)) { _ =>
+      for {
+        filesToMutateEither <- {
+          if (config.options.onlyMutateDiff)
+            // maybe copy the .git folder so it can be used by TestMutations, etc?
+            // cp(gitFolder / ".git", cloneProjectBaseFolder / ".git")
+            runResultEither("git", Seq("rev-parse", config.options.mainBranch), path = gitFolder)
+              .flatMap {
+                case Left(commandError) =>
+                  ConsoleReporter.gitFailure(commandError).map(Left(_))
+                case Right(mainHash) =>
+                  runResultEither(
+                    "git",
+                    Seq("--no-pager", "diff", "--name-only", mainHash),
+                    path = gitFolder
+                  ).flatMap {
+                    case Left(commandError) =>
+                      ConsoleReporter.gitFailure(commandError).map(Left(_))
+                    case Right(diffLines) =>
+                      val base: Seq[String] =
+                        diffLines
+                          .split("\\r?\\n")
+                          .toSeq
+                          .map(file => cloneProjectBaseFolder / RelPath(file))
+                          // TODO why sbt?
+                          .filter(file => file.ext == "scala" || file.ext == "sbt")
+                          .map(_.toString)
 
-      // Setup files to mutate ('scalafix --diff' does not work like I want...)
-      filesToMutateEither <- {
-        if (config.options.onlyMutateDiff)
-          // maybe copy the .git folder so it can be used by TestMutations, etc?
-          // cp(gitFolder / ".git", cloneProjectBaseFolder / ".git")
-          runResultEither("git", Seq("rev-parse", config.options.mainBranch), path = gitFolder)
-            .flatMap {
-              case Left(commandError) =>
-                ConsoleReporter.gitFailure(commandError).map(Left(_))
-              case Right(mainHash) =>
-                runResultEither(
-                  "git",
-                  Seq("--no-pager", "diff", "--name-only", mainHash),
-                  path = gitFolder
-                ).flatMap {
-                  case Left(commandError) =>
-                    ConsoleReporter.gitFailure(commandError).map(Left(_))
-                  case Right(diffLines) =>
-                    val base: Seq[String] =
-                      diffLines
-                        .split("\\r?\\n")
-                        .toSeq
-                        .map(file => cloneProjectBaseFolder / RelPath(file))
-                        // TODO why sbt?
-                        .filter(file => file.ext == "scala" || file.ext == "sbt")
-                        .map(_.toString)
-
-                    if (base.isEmpty)
-                      succeed(Right(("", base)))
-                    else
-                      for {
-                        copyResult <- copyFilesToTempFolder(
-                          originalProjectRoot = originalProjectRoot,
-                          originalProjectPath = originalProjectPath,
-                          projectRealPath = projectRealPath,
-                          copyGitFolder = config.options.copyGitFolder,
-                        )
-                        result <- optimiseFilesToMutate(
-                          base,
-                          copyResult,
-                          projectRealPath,
-                          config.filesToMutate
-                        )
-                      } yield result
-                }
-            }
-        else
-          for {
-            // TODO check for errors
-            _ <- copyFilesToTempFolder(
+                      if (base.isEmpty)
+                        succeed(Right(("", base)))
+                      else
+                        for {
+                          copyResult <- copyFilesToTempFolder(
+                            originalProjectRoot = originalProjectRoot,
+                            originalProjectPath = originalProjectPath,
+                            projectRealPath = projectRealPath,
+                            copyGitFolder = config.options.copyGitFolder,
+                          )
+                          result <- optimiseFilesToMutate(
+                            base,
+                            copyResult,
+                            projectRealPath,
+                            config.filesToMutate
+                          )
+                        } yield result
+                  }
+              }
+          else
+            copyFilesToTempFolder(
               originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = config.options.copyGitFolder,
-            )
-            processResult <- processFilesToMutate(
-              projectRealPath,
-              config.filesToMutate
-            )
-          } yield processResult.map((_, Seq("all")))
-      }
+            ).flatMap {
+              case Left(exitCode) => succeed(Left(exitCode))
+              case Right(())      =>
+                processFilesToMutate(projectRealPath, config.filesToMutate).map(
+                  _.map((_, Seq("all")))
+                )
+            }
+        }
 
-      runResult <- filesToMutateEither match {
-        case Left(exitCode) =>
-          succeed(exitCode)
-        case Right((_, Seq())) =>
-          ConsoleReporter.filesToMutateIsEmpty
-            .map(_ => ExitCode.success)
-        case Right((filesToMutateStr, filesToMutateSeq)) =>
-          for {
-            // TODO: This should stop blinky from running if there is an error.
-            coursier <- Setup.setupCoursier(projectRealPath)
-            _ <- Setup.sbtCompileWithSemanticDB(projectRealPath)
-
-            // Setup BlinkyConfig object
-            blinkyConf: BlinkyConfig = BlinkyConfig(
-              mutantsOutputFile = (projectRealPath / mutantsOutputFileName).toString,
-              filesToMutate = filesToMutateSeq,
-              specificMutants = config.options.mutant,
-              enabledMutators = config.mutators.enabled,
-              disabledMutators = config.mutators.disabled
-            )
-
-            scalaFixConf: String =
-              SimpleBlinkyConfig.blinkyConfigEncoder
-                .write(blinkyConf)
-                .show
-                .trim
-
-            scalafixConfFile = cloneProjectTempFolder / defaultBlinkyConfFileName
-
-            // Setup our .blinky.conf file to be used by Blinky rule
-            runResult <-
-              writeFile(
-                scalafixConfFile,
-                s"""rules = $ruleName
-                   |Blinky $scalaFixConf""".stripMargin
-              ).flatMap {
-                case Left(error) =>
-                  printErrorLine(
-                    s"""Error creating temporary folder:
-                       |$error
-                       |""".stripMargin
-                  ).map(_ => ExitCode.failure)
-                case Right(_) =>
-                  runResultEither(
-                    coursier,
-                    Seq(
-                      "fetch",
-                      s"com.github.rcmartins:${ruleName.toLowerCase}_${BuildInfo.scalaMinorVersion}:${BuildInfo.version}",
-                      "-p"
-                    ),
-                    Map(
-                      "COURSIER_REPOSITORIES" -> ("ivy2Local|https://repo.maven.apache.org/maven2|" +
-                        "https://central.sonatype.com/repository/maven-snapshots/")
-                    ),
-                    path = projectRealPath
-                  ).flatMap {
-                    case Left(commandError) =>
-                      ConsoleReporter.gitFailure(commandError)
-                    case Right(toolPath) =>
-                      val params: Seq[String] =
-                        Seq(
-                          "launch",
-                          "scalafix",
-                          "--",
-                          if (config.options.verbose) "--verbose" else "",
-                          if (config.filesToExclude.nonEmpty)
-                            s"--exclude=${config.filesToExclude}"
-                          else
-                            "",
-                          s"--tool-classpath=$toolPath",
-                          s"--files=$filesToMutateStr",
-                          s"--config=$scalafixConfFile",
-                          "--auto-classpath=target"
-                        ).filter(_.nonEmpty)
-                      for {
-                        _ <- printLine(toolPath)
-                        // TODO check for errors:
-                        _ <- runStream(coursier, params, path = projectRealPath)
-                        runResult <- runMutations.run(
-                          projectRealPath,
-                          blinkyConf.mutantsOutputFile,
-                          config.options
-                        )
-                      } yield runResult
-                  }
+        runResult <- filesToMutateEither match {
+          case Left(exitCode) =>
+            succeed(exitCode)
+          case Right((_, Seq())) =>
+            ConsoleReporter.filesToMutateIsEmpty
+              .map(_ => ExitCode.success)
+          case Right((filesToMutateStr, filesToMutateSeq)) =>
+            requireSuccess("set up Coursier", Setup.setupCoursier(projectRealPath)) { coursier =>
+              requireSuccess(
+                "compile with SemanticDB enabled",
+                Setup.sbtCompileWithSemanticDB(projectRealPath)
+              ) { _ =>
+                applyMutationRule(
+                  config,
+                  coursier,
+                  projectRealPath,
+                  cloneProjectTempFolder,
+                  filesToMutateStr,
+                  filesToMutateSeq
+                )
               }
-          } yield runResult
+            }
+        }
+      } yield runResult
+    }
+
+  private def applyMutationRule(
+      config: MutationsConfigValidated,
+      coursier: String,
+      projectPath: Path,
+      tempDirectory: Path,
+      sourcePath: String,
+      selectedFiles: Seq[String]
+  ): Instruction[ExitCode] = {
+    val blinkyConfig = BlinkyConfig(
+      mutantsOutputFile = (tempDirectory / mutantsOutputFileName).toString,
+      filesToMutate = selectedFiles,
+      specificMutants = config.options.mutant,
+      enabledMutators = config.mutators.enabled,
+      disabledMutators = config.mutators.disabled
+    )
+    val encodedConfig = SimpleBlinkyConfig.blinkyConfigEncoder.write(blinkyConfig).show.trim
+    val scalafixConfig = tempDirectory / defaultBlinkyConfFileName
+
+    requireSuccess(
+      "write the Scalafix configuration",
+      writeFile(scalafixConfig, s"rules = $ruleName\nBlinky $encodedConfig")
+    ) { _ =>
+      val fetchRule = runResultEither(
+        coursier,
+        Seq(
+          "fetch",
+          s"com.github.rcmartins:${ruleName.toLowerCase}_${BuildInfo.scalaMinorVersion}:${BuildInfo.version}",
+          "-p"
+        ),
+        Map(
+          "COURSIER_REPOSITORIES" -> ("ivy2Local|https://repo.maven.apache.org/maven2|" +
+            "https://central.sonatype.com/repository/maven-snapshots/")
+        ),
+        path = projectPath
+      )
+      requireSuccess("fetch the Blinky rule", fetchRule) { toolPath =>
+        val params = Seq(
+          "launch",
+          "scalafix",
+          "--",
+          if (config.options.verbose) "--verbose" else "",
+          if (config.filesToExclude.nonEmpty) s"--exclude=${config.filesToExclude}" else "",
+          s"--tool-classpath=$toolPath",
+          s"--files=$sourcePath",
+          s"--config=$scalafixConfig",
+          "--auto-classpath=target"
+        ).filter(_.nonEmpty)
+        requireSuccess(
+          "apply the Scalafix mutation rule",
+          runStream(coursier, params, path = projectPath)
+        ) { _ =>
+          runMutations.run(projectPath, blinkyConfig.mutantsOutputFile, config.options)
+        }
       }
-    } yield runResult
+    }
+  }
+
+  private[run] def requireSuccess[A](
+      stage: String,
+      instruction: Instruction[Either[Throwable, A]]
+  )(next: A => Instruction[ExitCode]): Instruction[ExitCode] =
+    instruction.flatMap {
+      case Left(error) =>
+        printErrorLine(s"Blinky could not $stage: $error").map(_ => ExitCode.failure)
+      case Right(value) => next(value)
+    }
 
   private[run] def processFilesToMutate(
       projectRealPath: Path,
@@ -344,11 +343,14 @@ class Run(runMutations: RunMutations, pwd: File) {
                   originalProjectRoot,
                   projectRealPath
                 )
-                _ <- copyResult match {
-                  case Left(error) => printLine(s"Error copying project files: $error")
-                  case Right(())   => empty
+                copyStatus <- copyResult match {
+                  case Left(error) =>
+                    printLine(s"Error copying project files: $error").map(_ =>
+                      Left(ExitCode.failure)
+                    )
+                  case Right(()) => succeed(Right(()))
                 }
-              } yield Right(())
+              } yield copyStatus
           }
       }
     } yield result
