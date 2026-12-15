@@ -190,7 +190,10 @@ class Run(runMutations: RunMutations, pwd: File) {
           s"com.github.rcmartins:${ruleName.toLowerCase}_${BuildInfo.scalaMinorVersion}:${BuildInfo.version}",
           "-p"
         ),
-        Map("COURSIER_REPOSITORIES" -> "ivy2Local|sonatype:snapshots|sonatype:releases"),
+        Map(
+          "COURSIER_REPOSITORIES" -> ("ivy2Local|https://repo.maven.apache.org/maven2|" +
+            "https://central.sonatype.com/repository/maven-snapshots/")
+        ),
         path = projectPath
       )
       requireSuccess("fetch the Blinky rule", fetchRule) { toolPath =>

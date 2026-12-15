@@ -3,25 +3,81 @@ on:
   push:
     branches: [main]
     tags: ["*"]
+
 jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: coursier/setup-action@v1
+      - uses: actions/setup-java@v4
         with:
-          jvm: temurin:11
-          apps: sbt
-      - run: |
-          sbt ci-release
-          sbt docs/docusaurusPublishGhpages
+          distribution: temurin
+          java-version: '11'
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1
+        with:
+          sbt-runner-version: '1.11.7'
+          disk-cache: 'false'
+      - name: Publish Blinky artifacts
+        run: sbt ci-release
         env:
           PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           PGP_SECRET: ${{ secrets.PGP_SECRET }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+      - name: Set up Coursier for snapshot verification
+        if: github.ref == 'refs/heads/main'
+        uses: coursier/setup-action@039f736548afa5411c1382f40a5bd9c2d30e0383 # v1
+        with:
+          version: '2.1.25'
+          apps: ''
+      - name: Verify the published snapshot can be fetched
+        if: github.ref == 'refs/heads/main'
+        env:
+          COURSIER_REPOSITORIES: 'https://repo.maven.apache.org/maven2|https://central.sonatype.com/repository/maven-snapshots/'
+        run: |
+          export COURSIER_CACHE="$RUNNER_TEMP/blinky-snapshot-cache"
+          coordinates=$(sbt --batch --no-colors 'print core / version' 'print core / scalaBinaryVersion')
+          version=$(printf '%s\n' "$coordinates" | grep -Ex '[0-9]+\.[0-9]+\.[^[:space:]]+')
+          if [[ "$version" != *-SNAPSHOT ]]; then
+            echo "Skipping snapshot verification for release version $version"
+            exit 0
+          fi
+          scala_binary_version=$(printf '%s\n' "$coordinates" | grep -Ex '[0-9]+\.[0-9]+')
+          artifact="com.github.rcmartins:blinky_${scala_binary_version}:${version}"
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if timeout 60s cs fetch --ttl 0s "$artifact"; then
+              exit 0
+            fi
+          done
+          echo "::error::Failed to fetch published snapshot $artifact"
+          exit 1
+
+  docs:
+    name: Deploy docs
+    needs: publish
+    # Tag builds advertise the tagged release in the installation instructions.
+    if: ${{ !cancelled() && (github.ref_type == 'branch' || needs.publish.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1
+        with:
+          sbt-runner-version: '1.11.7'
+          disk-cache: 'false'
+      - run: sbt docs/docusaurusPublishGhpages
+        env:
           GIT_DEPLOY_KEY: ${{ secrets.GIT_DEPLOY_KEY }}
