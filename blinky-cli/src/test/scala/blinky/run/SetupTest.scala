@@ -23,7 +23,7 @@ object SetupTest extends ZIOSpecDefault {
               Map.empty,
               path,
               mockResult = Right(""),
-              TestReturn("coursier")
+              TestReturn(Right("coursier"))
             )
           )
         },
@@ -42,7 +42,7 @@ object SetupTest extends ZIOSpecDefault {
                 Map.empty,
                 path,
                 mockResult = Right(""),
-                TestReturn("cs")
+                TestReturn(Right("cs"))
               )
             )
           )
@@ -72,7 +72,7 @@ object SetupTest extends ZIOSpecDefault {
                     Map.empty,
                     path,
                     Right(()),
-                    TestReturn("./coursier")
+                    TestReturn(Right("./coursier"))
                   )
                 )
               )
@@ -94,7 +94,7 @@ object SetupTest extends ZIOSpecDefault {
               Map("BLINKY" -> "true"),
               path,
               Right(()),
-              TestReturn(())
+              TestReturn(Right(()))
             )
           )
         },
@@ -111,12 +111,7 @@ object SetupTest extends ZIOSpecDefault {
               Map("BLINKY" -> "true"),
               path,
               Left(someException),
-              TestPrintErrorLine(
-                s"""Error compiling with semanticdb enabled!
-                   |blinky.TestSpec$$SomeException: some exception
-                   |""".stripMargin,
-                TestReturn(())
-              )
+              TestReturn(Left(someException))
             )
           )
         },
