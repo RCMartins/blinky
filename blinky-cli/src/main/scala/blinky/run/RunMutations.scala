@@ -180,7 +180,10 @@ class RunMutations(
       else
         for {
           mutantResult <- runMutant(projectPath, options, originalTestTime, mutants(index))
-          result <- loop(mutants, index + 1)
+          result <- mutantResult._2 match {
+            case _: RunResult.RunnerError => succeed(Nil)
+            case _                        => loop(mutants, index + 1)
+          }
         } yield mutantResult :: result
 
     loop(initialMutants, index = 0)
@@ -213,7 +216,9 @@ class RunMutations(
         case RunResult.MutantKilled =>
           printLine(green(s"Mutant #$id was killed."))
         case RunResult.Timeout =>
-          printLine(green(s"Mutant #$id timeout."))
+          printLine(s"Mutant #$id timed out.")
+        case RunResult.RunnerError(cause) =>
+          printErrorLine(s"Test runner failed for mutant #$id: $cause")
       }
       _ <-
         when(options.verbose)(
@@ -253,16 +258,24 @@ class RunMutations(
           path = projectPath
         )
 
-    runResult.map {
-      case Right(TimeoutResult.Ok)      => RunResult.MutantSurvived
-      case Right(TimeoutResult.Timeout) => RunResult.Timeout
-      case Left(_)                      => RunResult.MutantKilled
-    }
+    runResult.map(RunMutations.classifyResult(runner, _))
   }
 
 }
 
 object RunMutations {
+
+  private[run] def classifyResult(
+      runner: MutationsRunner,
+      result: Either[Throwable, TimeoutResult]
+  ): RunResult =
+    result match {
+      case Right(TimeoutResult.Ok)      => RunResult.MutantSurvived
+      case Right(TimeoutResult.Timeout) => RunResult.Timeout
+      case Left(os.SubprocessException(command)) if runner.isTestFailure(command) =>
+        RunResult.MutantKilled
+      case Left(error) => RunResult.RunnerError(error)
+    }
 
   private[run] def parseManifest(data: String): Either[String, List[MutantFile]] =
     data.linesIterator.zipWithIndex

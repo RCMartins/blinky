@@ -126,6 +126,7 @@ object RunExamples {
           else
             ""
         }
+        .filter(_.nonEmpty)
         .mkString("\n")
 
     val resultUpdated =

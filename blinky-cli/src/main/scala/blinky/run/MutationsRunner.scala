@@ -18,6 +18,11 @@ trait MutationsRunner {
       testCommand: String
   ): Instruction[Either[Throwable, String]]
 
+  def isTestFailure(result: os.CommandResult): Boolean = false
+
+  protected def outputLines(result: os.CommandResult): Iterator[String] =
+    (result.out.text() + "\n" + result.err.text()).replaceAll("\u001b\\[[0-9;]*m", "").linesIterator
+
   def cleanRunnerAfter(projectPath: Path, results: List[(Int, RunResult)]): Instruction[Unit]
 
 }
