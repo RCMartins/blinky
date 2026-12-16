@@ -29,22 +29,54 @@ object RunMutationsTest extends ZIOSpecDefault {
 
   private def runSuite: Spec[Any, Nothing] =
     suite("run")(
-      test("return success with a message if no mutants found") {
+      test("fail if the mutant manifest cannot be read") {
         testRunMutations(
           _.run(projectPath, emptyMutantsOutputFile, OptionsConfig.default),
           TestReadFile(
             Path(emptyMutantsOutputFile),
             Left(someException),
             TestPrintErrorLine(
-              s"""Blinky failed to load mutants file:
-                 |$emptyMutantsOutputFile
-                 |""".stripMargin,
-              TestPrintLine(
-                "0 mutants found in 0 scala files.",
-                TestPrintLine(
-                  "Try changing the mutation settings.",
-                  TestReturn(ExitCode.success),
-                )
+              s"Blinky failed to load mutants file $emptyMutantsOutputFile: $someException",
+              TestReturn(ExitCode.failure)
+            )
+          )
+        )
+      },
+      test("reject a malformed record even when other records are valid") {
+        val records = validMutantsOutputText.linesIterator.toList
+        val parsed = RunMutations.parseManifest(
+          (records.head :: "" :: "invalid" :: records.tail).mkString("\n")
+        )
+        assertTrue(parsed.left.toOption.exists(_.startsWith("line 3:")))
+      },
+      test("a valid empty manifest is allowed without a score threshold") {
+        testRunMutations(
+          _.run(projectPath, emptyMutantsOutputFile, OptionsConfig.default),
+          TestReadFile(
+            Path(emptyMutantsOutputFile),
+            Right(""),
+            TestPrintLine(
+              "0 mutants found in 0 scala files.",
+              TestPrintLine("No mutants selected for this run.", TestReturn(ExitCode.success))
+            )
+          )
+        )
+      },
+      test("a valid empty manifest cannot satisfy a score threshold") {
+        testRunMutations(
+          _.run(
+            projectPath,
+            emptyMutantsOutputFile,
+            OptionsConfig.default.copy(failOnMinimum = true)
+          ),
+          TestReadFile(
+            Path(emptyMutantsOutputFile),
+            Right(""),
+            TestPrintLine(
+              "0 mutants found in 0 scala files.",
+              TestPrintErrorLine(
+                "Cannot evaluate the mutation score without mutants.",
+                TestReturn(ExitCode.failure)
               )
             )
           )
@@ -236,11 +268,6 @@ object RunMutationsTest extends ZIOSpecDefault {
     ): Instruction[Either[Throwable, String]] =
       Instruction.printLine(s"vanillaTestRun: $projectPath").map(_ => vanillaTestRunResult)
 
-    override def cleanRunnerAfter(
-        projectPath: Path,
-        results: List[(Int, RunResult)]
-    ): Instruction[Unit] =
-      Instruction.empty
   }
 
   private def dummyPrettyDiff: ZLayer[Any, Nothing, PrettyDiff] =

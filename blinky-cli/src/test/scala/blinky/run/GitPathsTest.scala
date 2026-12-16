@@ -12,13 +12,19 @@ object GitPathsTest extends ZIOSpecDefault {
           val repo = os.temp.dir()
           try {
             def git(args: Seq[String]): String =
-              OSExternalCalls.runResult(
-                "git",
-                Seq("-c", "user.name=Blinky Tests", "-c", "user.email=blinky@example.invalid") ++ args,
-                Map.empty,
-                None,
-                repo
-              ).fold(error => throw error, identity)
+              OSExternalCalls
+                .runResult(
+                  "git",
+                  Seq(
+                    "-c",
+                    "user.name=Blinky Tests",
+                    "-c",
+                    "user.email=blinky@example.invalid"
+                  ) ++ args,
+                  Map.empty,
+                  repo
+                )
+                .fold(error => throw error, identity)
 
             val src = repo / "project" / "src"
             os.makeDir.all(src)

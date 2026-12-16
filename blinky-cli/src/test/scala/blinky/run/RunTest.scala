@@ -31,7 +31,7 @@ object RunTest extends ZIOSpecDefault {
               projectRealPath,
               FileFilter.SingleFileOrFolder(RelPath("src/main/scala/SomeFile.scala"))
             ),
-            TestReturn(Right("src/main/scala/SomeFile.scala\u0000"))
+            TestReturn(Right("src/main/scala/SomeFile.scala"))
           )
         },
         test("when filterFiles returns empty") {
@@ -277,7 +277,7 @@ object RunTest extends ZIOSpecDefault {
                 Left(new IOException("Error from copying files")),
                 TestPrintLine(
                   "Error copying project files: java.io.IOException: Error from copying files",
-                  TestReturn(Right(()))
+                  TestReturn(Left(ExitCode.failure))
                 )
               )
             )
@@ -362,6 +362,25 @@ object RunTest extends ZIOSpecDefault {
       )
 
     suite("run")(
+      test("a failed Scalafix command stops before reading the manifest") {
+        testRun(
+          _.requireSuccess(
+            "apply the Scalafix mutation rule",
+            Instruction.runStream("cs", Seq("launch", "scalafix"), path = projectRealPath)
+          )(_ => Instruction.succeed(ExitCode.success)),
+          TestRunStream(
+            "cs",
+            Seq("launch", "scalafix"),
+            Map.empty,
+            projectRealPath,
+            Left(someException),
+            TestPrintErrorLine(
+              s"Blinky could not apply the Scalafix mutation rule: $someException",
+              TestReturn(ExitCode.failure)
+            )
+          )
+        )
+      },
       test("error if creating temporary folder fails") {
         testRun(
           _.run(dummyMutationsConfigValidated),

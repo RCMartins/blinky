@@ -69,7 +69,7 @@ If using SBT, _Blinky_ will run: `sbt <testCommand>`
 Default: `""`
 
 #### maxRunningTime
-Maximum time to run tests.
+Time budget for mutant tests after the baseline run. Each mutant gets at most the time remaining in this budget. Process cleanup and Bloop recovery may take additional time.
 
 Default: `60 minutes`
 
@@ -91,7 +91,7 @@ When _Blinky_ mutates code, it cannot determine whether a code mutation results
 in an infinite loop (see [Halting problem](https://en.wikipedia.org/wiki/Halting_problem)).
 In order to deal with mutants that create infinite loops, the test run is terminated 
 after a certain period of time.
-_Blinky_ will consider that the mutant was **killed** in a case of a timeout.
+Blinky reports a timed-out mutant separately. It does not count it as killed.
 This period is configurable with two settings: timeout and timeoutFactor.
 Formula used:
 ```
@@ -107,13 +107,13 @@ timeoutForTestRun = netTime * timeoutFactor + timeout
 Minimum mutation score to fail (only useful if failOnMinimum is `true`).
 Value must be between 0 and 100. Can have one decimal place of precision.
 
-The mutation score is `mutations killed / total mutations tested`.
+The mutation score is `mutants killed / total mutants selected for the run`.
 E.g. If we test `200` mutations and `90` are killed by the tests the mutation score will be `45.0`.
 
 Default: `25.0`
 
 #### failOnMinimum
-Exits with non-zero code if the mutation score is below `mutationMinimum` value.
+Exits with a nonzero code if the score is below `mutationMinimum` or if any selected mutant timed out or was left untested. A runner error fails the run even when this option is disabled.
 
 Default: `false`
 
