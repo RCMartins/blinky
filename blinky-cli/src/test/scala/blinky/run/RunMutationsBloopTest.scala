@@ -99,7 +99,7 @@ object RunMutationsBloopTest extends ZIOSpecDefault {
           )
         },
       ),
-      test("stop Bloop before continuing after a timeout") {
+      test("restart Bloop without a mutant flag before continuing") {
         testInstruction(
           instance.recoverAfterTimeout(projectPath),
           TestRunResultTimeout(
@@ -109,7 +109,15 @@ object RunMutationsBloopTest extends ZIOSpecDefault {
             5000L,
             projectPath,
             Right(TimeoutResult.Ok),
-            TestReturn(Right(()))
+            TestRunResultTimeout(
+              "bash",
+              Seq("-c", "bloop projects"),
+              Map("BLINKY" -> "true"),
+              15000L,
+              projectPath,
+              Right(TimeoutResult.Ok),
+              TestReturn(Right(()))
+            )
           )
         )
       },
