@@ -23,6 +23,9 @@ trait MutationsRunner {
   protected def outputLines(result: os.CommandResult): Iterator[String] =
     (result.out.text() + "\n" + result.err.text()).replaceAll("\u001b\\[[0-9;]*m", "").linesIterator
 
-  def cleanRunnerAfter(projectPath: Path, results: List[(Int, RunResult)]): Instruction[Unit]
+  def recoverAfterTimeout(
+      @scala.annotation.unused projectPath: Path
+  ): Instruction[Either[Throwable, Unit]] =
+    Instruction.succeed(Right(()))
 
 }

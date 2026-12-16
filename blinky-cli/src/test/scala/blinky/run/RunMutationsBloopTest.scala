@@ -99,44 +99,28 @@ object RunMutationsBloopTest extends ZIOSpecDefault {
           )
         },
       ),
-      suite("cleanRunnerAfter")(
-        test("do nothing when there is no timeout") {
-          testInstruction(
-            instance.cleanRunnerAfter(projectPath, List((1, RunResult.MutantSurvived))),
-            TestReturn(())
-          )
-        },
-        test("run the correct exit command when there is a timeout") {
-          testInstruction(
-            instance.cleanRunnerAfter(projectPath, List((1, RunResult.Timeout))),
-            TestRunResultEither(
+      test("restart Bloop without a mutant flag before continuing") {
+        testInstruction(
+          instance.recoverAfterTimeout(projectPath),
+          TestRunResultTimeout(
+            "bash",
+            Seq("-c", "bloop exit"),
+            Map.empty,
+            5000L,
+            projectPath,
+            Right(TimeoutResult.Ok),
+            TestRunResultTimeout(
               "bash",
-              Seq("-c", "bloop exit"),
-              Map.empty,
+              Seq("-c", "bloop projects"),
+              Map("BLINKY" -> "true"),
+              15000L,
               projectPath,
-              Right(""),
-              TestReturn(())
+              Right(TimeoutResult.Ok),
+              TestReturn(Right(()))
             )
           )
-        },
-        test("write a print when exit command fails") {
-          testInstruction(
-            instance.cleanRunnerAfter(projectPath, List((1, RunResult.Timeout))),
-            TestRunResultEither(
-              "bash",
-              Seq("-c", "bloop exit"),
-              Map.empty,
-              projectPath,
-              Left(someException),
-              TestPrintErrorLine(
-                s"""Failed to run 'bloop exit' after a mutation timeout.
-                   |blinky.TestSpec$$SomeException: some exception""".stripMargin,
-                TestReturn(()),
-              )
-            )
-          )
-        },
-      ),
+        )
+      },
     )
 
 }

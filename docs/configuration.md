@@ -69,7 +69,7 @@ If using SBT, _Blinky_ will run: `sbt <testCommand>`
 Default: `""`
 
 #### maxRunningTime
-Maximum time to run tests.
+Time budget for mutant tests after the baseline run. Each mutant gets at most the time remaining in this budget. Process cleanup and Bloop recovery may take additional time.
 
 Default: `60 minutes`
 

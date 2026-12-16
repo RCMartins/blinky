@@ -151,11 +151,11 @@ class RunMutations(
           Random.shuffle(mutationReport)
         else
           mutationReport
-      initialTime = System.currentTimeMillis()
+      initialTime = System.nanoTime()
       results <- runMutations(projectPath, options, originalTestTime, mutationsToTest, initialTime)
-      totalTime = System.currentTimeMillis() - initialTime
+      totalTime = java.util.concurrent.TimeUnit.NANOSECONDS
+        .toMillis(System.nanoTime() - initialTime)
       result <- ConsoleReporter.reportMutationResult(results, totalTime, numberOfMutants, options)
-      _ <- runner.cleanRunnerAfter(projectPath, results)
     } yield
       if (result)
         ExitCode.success
@@ -169,22 +169,41 @@ class RunMutations(
       initialMutants: Seq[MutantFile],
       initialTime: Long
   ): Instruction[List[(Int, RunResult)]] = {
-    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[(Int, RunResult)]] =
+    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[(Int, RunResult)]] = {
+      val elapsed =
+        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - initialTime)
+      val remaining = options.maxRunningTime.toMillis - elapsed
       if (index >= mutants.size)
         succeed(Nil)
-      else if (System.currentTimeMillis() - initialTime > options.maxRunningTime.toMillis)
+      else if (remaining <= 0)
         printLine(
           s"Timed out - maximum of ${options.maxRunningTime} " +
             s"(this can be changed with --maxRunningTime parameter)"
         ).map(_ => Nil)
       else
         for {
-          mutantResult <- runMutant(projectPath, options, originalTestTime, mutants(index))
-          result <- mutantResult._2 match {
-            case _: RunResult.RunnerError => succeed(Nil)
-            case _                        => loop(mutants, index + 1)
+          mutantResult <- runMutant(
+            projectPath,
+            options,
+            originalTestTime,
+            mutants(index),
+            remaining
+          )
+          recovered <- mutantResult._2 match {
+            case RunResult.Timeout =>
+              runner.recoverAfterTimeout(projectPath).map {
+                case Right(())   => mutantResult
+                case Left(error) => mutantResult._1 -> RunResult.RunnerError(error)
+              }
+            case _ => succeed(mutantResult)
           }
-        } yield mutantResult :: result
+          result <- recovered._2 match {
+            case RunResult.RunnerError(error) =>
+              printErrorLine(s"Mutation run stopped after a runner error: $error").map(_ => Nil)
+            case _ => loop(mutants, index + 1)
+          }
+        } yield recovered :: result
+    }
 
     loop(initialMutants, index = 0)
   }
@@ -193,13 +212,21 @@ class RunMutations(
       projectPath: Path,
       options: OptionsConfig,
       originalTestTime: Long,
-      mutant: MutantFile
+      mutant: MutantFile,
+      remaining: Long
   ): Instruction[(Int, RunResult)] = {
     val id = mutant.id
     val time = System.currentTimeMillis()
 
     for {
-      testResult <- runMutantCommandLine(runner, projectPath, options, originalTestTime, mutant)
+      testResult <- runMutantCommandLine(
+        runner,
+        projectPath,
+        options,
+        originalTestTime,
+        mutant,
+        remaining
+      )
       _ <- testResult match {
         case RunResult.MutantSurvived =>
           printLine(red(s"Mutant #$id was not killed!")) *>
@@ -234,6 +261,7 @@ class RunMutations(
       options: OptionsConfig,
       originalTestTime: Long,
       mutant: MutantFile,
+      remaining: Long,
   ): Instruction[RunResult] = {
     val prints: Instruction[Unit] =
       when(options.verbose)(
@@ -254,7 +282,12 @@ class RunMutations(
         runBashTimeout(
           runner.fullTestCommand(options.testCommand),
           envArgs = defaultEnvArgs + (s"BLINKY_MUTATION_${mutant.id}" -> "1"),
-          timeout = (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong,
+          timeout = math
+            .min(
+              remaining,
+              (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong
+            )
+            .max(0L),
           path = projectPath
         )
 
