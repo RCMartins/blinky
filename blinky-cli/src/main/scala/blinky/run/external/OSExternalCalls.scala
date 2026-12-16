@@ -1,9 +1,12 @@
 package blinky.run.external
 
+import blinky.run.TimeoutResult
 import os.{Path, ProcessOutput, RelPath}
 
 import java.nio.file.{Files, Paths}
-import scala.util.{Failure, Success, Try}
+import java.util.concurrent.ConcurrentLinkedQueue
+import scala.jdk.CollectionConverters._
+import scala.util.Try
 
 object OSExternalCalls extends ExternalCalls {
 
@@ -13,38 +16,92 @@ object OSExternalCalls extends ExternalCalls {
       envArgs: Map[String, String],
       path: Path
   ): Either[Throwable, Unit] =
-    Try(
-      os.proc((op +: args).map(os.Shellable.StringShellable): _*)
-        .call(
-          cwd = path,
-          stdout = ProcessOutput.Readlines(println),
-          stderr = ProcessOutput.Readlines(Console.err.println),
-          env = envArgs
-        )
-    ) match {
-      case Failure(exception) => Left(exception)
-      case Success(_)         => Right(())
-    }
+    Try {
+      val process = spawn(
+        op +: args,
+        envArgs,
+        path,
+        ProcessOutput.Readlines(println),
+        ProcessOutput.Readlines(Console.err.println)
+      )
+      try {
+        process.join()
+        check(os.CommandResult(op +: args, process.exitCode(), Seq.empty))
+        ()
+      } finally terminate(process)
+    }.toEither
 
   def runResult(
       op: String,
       args: Seq[String],
       envArgs: Map[String, String],
-      timeout: Option[Long],
       path: Path
   ): Either[Throwable, String] =
-    Try(
-      os.proc((op +: args).map(os.Shellable.StringShellable): _*)
-        .call(
-          cwd = path,
-          env = envArgs,
-          stderr = if (timeout.nonEmpty) os.Pipe else os.Inherit,
-          timeout = timeout.getOrElse(-1L)
-        )
-    ) match {
-      case Failure(exception) => Left(exception)
-      case Success(value)     => Right(value.out.text().trim)
+    capture(op +: args, envArgs, path, None).map(_.get.out.text().trim)
+
+  def runTimed(
+      op: String,
+      args: Seq[String],
+      envArgs: Map[String, String],
+      timeout: Long,
+      path: Path
+  ): Either[Throwable, TimeoutResult] =
+    capture(op +: args, envArgs, path, Some(timeout)).map {
+      case Some(_) => TimeoutResult.Ok
+      case None    => TimeoutResult.Timeout
     }
+
+  private def capture(
+      command: Seq[String],
+      env: Map[String, String],
+      path: Path,
+      timeout: Option[Long]
+  ): Either[Throwable, Option[os.CommandResult]] =
+    Try {
+      val chunks = new ConcurrentLinkedQueue[Either[geny.Bytes, geny.Bytes]]
+      val stdout = ProcessOutput.ReadBytes((bytes, size) =>
+        chunks.add(Left(new geny.Bytes(java.util.Arrays.copyOf(bytes, size))))
+      )
+      val stderr = ProcessOutput.ReadBytes((bytes, size) =>
+        chunks.add(Right(new geny.Bytes(java.util.Arrays.copyOf(bytes, size))))
+      )
+      val process = spawn(command, env, path, stdout, stderr)
+      try
+        if (process.waitFor(timeout.getOrElse(-1L))) {
+          process.join()
+          Some(
+            check(os.CommandResult(command, process.exitCode(), chunks.iterator().asScala.toVector))
+          )
+        } else None
+      finally terminate(process)
+    }.toEither
+
+  private def spawn(
+      command: Seq[String],
+      env: Map[String, String],
+      path: Path,
+      stdout: ProcessOutput,
+      stderr: ProcessOutput
+  ): os.SubProcess =
+    os.proc(command.map(os.Shellable.StringShellable): _*)
+      .spawn(cwd = path, env = env, stdout = stdout, stderr = stderr)
+
+  private def check(result: os.CommandResult): os.CommandResult =
+    if (result.exitCode == 0) result else throw os.SubprocessException(result)
+
+  private def terminate(process: os.SubProcess): Unit =
+    if (process.isAlive()) {
+      val descendants = process.wrapped.descendants()
+      try descendants.forEach(_.destroyForcibly())
+      finally {
+        descendants.close()
+        process.destroyForcibly()
+        val _ = process.waitFor(1000L)
+      }
+    }
+
+  def removeTemporaryDirectory(path: Path): Unit =
+    os.remove.all(path)
 
   def makeTemporaryDirectory(): Either[Throwable, Path] =
     Try(os.temp.dir()).toEither

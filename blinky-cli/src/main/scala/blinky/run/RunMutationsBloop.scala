@@ -44,17 +44,12 @@ object RunMutationsBloop extends MutationsRunner {
       line.trim.stripPrefix("[info]").trim == "Failed:"
     }
 
-  def cleanRunnerAfter(projectPath: Path, results: List[(Int, RunResult)]): Instruction[Unit] =
-    when(results.exists(_._2 == RunResult.Timeout))(
-      runBashEither("bloop exit", path = projectPath).flatMap {
-        case Left(error) =>
-          printErrorLine(
-            s"""Failed to run 'bloop exit' after a mutation timeout.
-               |$error""".stripMargin
-          )
-        case Right(_) =>
-          empty
-      }
-    )
+  override def recoverAfterTimeout(projectPath: Path): Instruction[Either[Throwable, Unit]] =
+    runBashTimeout("bloop exit", Map.empty, timeout = 5000L, path = projectPath).map {
+      case Right(TimeoutResult.Ok)      => Right(())
+      case Right(TimeoutResult.Timeout) => Left(new java.io.IOException("Timed out stopping Bloop"))
+      case Left(error)                  =>
+        Left(new java.io.IOException("Could not stop Bloop after a mutant timed out", error))
+    }
 
 }
