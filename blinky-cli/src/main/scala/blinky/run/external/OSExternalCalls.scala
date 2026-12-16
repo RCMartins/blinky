@@ -37,7 +37,11 @@ object OSExternalCalls extends ExternalCalls {
       envArgs: Map[String, String],
       path: Path
   ): Either[Throwable, String] =
-    capture(op +: args, envArgs, path, None).map(_.get.out.text().trim)
+    capture(op +: args, envArgs, path, None).map { result =>
+      val output = result.get.out.text()
+      // Git path lists are NUL-delimited and can contain leading or trailing whitespace.
+      if (output.endsWith("\u0000")) output else output.trim
+    }
 
   def runTimed(
       op: String,

@@ -14,7 +14,6 @@ import java.io.IOException
 
 object RunTest extends ZIOSpecDefault {
 
-  private val originalProjectRoot: Path = Path(getFilePath("."))
   private val originalProjectPath: Path = Path(getFilePath("some-project"))
   private val cloneProjectTempFolder: Path = Path(getFilePath(".")) / "some-temp-folder"
   private val projectRealPath: Path = cloneProjectTempFolder / "clone-project"
@@ -183,14 +182,15 @@ object RunTest extends ZIOSpecDefault {
           )
         },
         test(
-          "when copy result succeeds and filter is SingleFileOrFolder and there is only one folder"
+          "when a directory filter excludes siblings with the same prefix"
         ) {
           val folder = (projectRealPath / "src").toString
           val file1 = (projectRealPath / "src" / "File1.scala").toString
           val file2 = (projectRealPath / "src" / "File2.scala").toString
+          val siblingFile = (projectRealPath / "src-extra" / "Sibling.scala").toString
           testRun(
             _.optimiseFilesToMutate(
-              Seq(file1, file2),
+              Seq(file1, file2, siblingFile),
               Right(()),
               projectRealPath,
               FileFilter.SingleFileOrFolder(RelPath("src"))
@@ -207,24 +207,23 @@ object RunTest extends ZIOSpecDefault {
         test("when both git and copy works") {
           testRun(
             _.copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = true
             ),
             TestRunResultEither(
               "git",
-              Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+              Seq("ls-files", "-z", "--others", "--exclude-standard", "--cached"),
               Map.empty,
               originalProjectPath,
-              mockResult = Right("src/main/scala/SomeFile.scala"),
+              mockResult = Right("src/main/scala/SomeFile.scala\u0000"),
               TestCopyInto(
                 originalProjectPath / ".git",
                 projectRealPath,
                 Right(()),
                 TestCopyRelativeFiles(
                   Seq(RelPath("src/main/scala/SomeFile.scala")),
-                  originalProjectRoot,
+                  originalProjectPath,
                   projectRealPath,
                   Right(()),
                   TestReturn(Right(()))
@@ -236,17 +235,16 @@ object RunTest extends ZIOSpecDefault {
         test("when git folder copy fails") {
           testRun(
             _.copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = true
             ),
             TestRunResultEither(
               "git",
-              Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+              Seq("ls-files", "-z", "--others", "--exclude-standard", "--cached"),
               Map.empty,
               originalProjectPath,
-              mockResult = Right("src/main/scala/SomeFile.scala"),
+              mockResult = Right("src/main/scala/SomeFile.scala\u0000"),
               TestCopyInto(
                 originalProjectPath / ".git",
                 projectRealPath,
@@ -262,20 +260,19 @@ object RunTest extends ZIOSpecDefault {
         test("when git works but the copy fails") {
           testRun(
             _.copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = false
             ),
             TestRunResultEither(
               "git",
-              Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+              Seq("ls-files", "-z", "--others", "--exclude-standard", "--cached"),
               Map.empty,
               originalProjectPath,
-              mockResult = Right("src/main/scala/SomeFile.scala"),
+              mockResult = Right("src/main/scala/SomeFile.scala\u0000"),
               TestCopyRelativeFiles(
                 Seq(RelPath("src/main/scala/SomeFile.scala")),
-                originalProjectRoot,
+                originalProjectPath,
                 projectRealPath,
                 Left(new IOException("Error from copying files")),
                 TestPrintLine(
@@ -289,14 +286,13 @@ object RunTest extends ZIOSpecDefault {
         test("when git fails") {
           testRun(
             _.copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = false
             ),
             TestRunResultEither(
               "git",
-              Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+              Seq("ls-files", "-z", "--others", "--exclude-standard", "--cached"),
               Map.empty,
               originalProjectPath,
               mockResult = Left(new Throwable("git command error message")),
@@ -347,13 +343,13 @@ object RunTest extends ZIOSpecDefault {
               Right(()),
               TestRunResultEither(
                 "git",
-                Seq("rev-parse", "main"),
+                Seq("merge-base", "--", "HEAD", "main"),
                 Map.empty,
                 originalProjectPath,
                 Right("hash123456789"),
                 TestRunResultEither(
                   "git",
-                  Seq("--no-pager", "diff", "--name-only", "hash123456789"),
+                  GitPaths.changedFiles("hash123456789"),
                   Map.empty,
                   originalProjectPath,
                   diffLines,
@@ -424,7 +420,7 @@ object RunTest extends ZIOSpecDefault {
         )
       },
       test(
-        "error if 'git rev-parse <main-branch>' fails (onlyMutateDiff=true and mainBranch=main-branch)"
+        "error if 'git merge-base HEAD <main-branch>' fails (onlyMutateDiff=true and mainBranch=main-branch)"
       ) {
         testRun(
           _.run(
@@ -447,7 +443,7 @@ object RunTest extends ZIOSpecDefault {
                 Right(()),
                 TestRunResultEither(
                   "git",
-                  Seq("rev-parse", "main-branch"),
+                  Seq("merge-base", "--", "HEAD", "main-branch"),
                   Map.empty,
                   originalProjectPath,
                   Left(someException),
@@ -463,7 +459,7 @@ object RunTest extends ZIOSpecDefault {
           )
         )
       },
-      test("error if 'git --no-pager diff --name-only <hash>'") {
+      test("error if 'git diff from the merge base'") {
         diffLinesTest(
           Left(someException),
           TestPrintLine(
@@ -474,7 +470,7 @@ object RunTest extends ZIOSpecDefault {
           )
         )
       },
-      test("when 'git --no-pager diff --name-only <hash>' works but there are no files") {
+      test("when 'git diff from the merge base' works but there are no files") {
         diffLinesTest(
           Right(""), // no files
           TestPrintLine(
@@ -487,9 +483,9 @@ object RunTest extends ZIOSpecDefault {
           )
         )
       },
-      test("when 'git --no-pager diff --name-only <hash>' works but there are no scala files") {
+      test("when 'git diff from the merge base' works but there are no scala files") {
         diffLinesTest(
-          Right("SomeFile.md\nOtherFile.conf"), // no scala files
+          Right("SomeFile.md\u0000OtherFile.conf\u0000"), // no scala files
           TestPrintLine(
             s"""${greenText(
                 "0 files to mutate because no code change found due to --onlyMutateDiff flag."

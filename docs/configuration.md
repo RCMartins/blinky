@@ -118,12 +118,19 @@ Exits with a nonzero code if the score is below `mutationMinimum` or if any sele
 Default: `false`
 
 #### onlyMutateDiff
-If set, only mutates added and edited files in git diff against the main branch.
+Selects added, edited, and renamed files inside the project by comparing the working
+tree with the merge base of `HEAD` and `mainBranch`. Staged and unstaged changes to
+tracked files are included. Deleted and untracked files are excluded from mutation
+selection. Untracked files that Git does not ignore may still be copied for the build.
+
+Selection is file-level. Blinky can mutate unchanged lines within a selected file.
 
 Default: false
 
 #### mainBranch
 Sets the main branch to compare against when using `onlyMutateDiff` option.
+
+In CI, fetch the base ref and enough Git history to find the merge base.
 
 Default: main
 

@@ -53,7 +53,6 @@ class Run(runMutations: RunMutations, pwd: File) {
                 runGitProject(
                   config,
                   gitFolder,
-                  originalProjectRoot,
                   originalProjectPath,
                   cloneProjectTempFolder,
                   cloneProjectBaseFolder,
@@ -67,7 +66,6 @@ class Run(runMutations: RunMutations, pwd: File) {
   private def runGitProject(
       config: MutationsConfigValidated,
       gitFolder: Path,
-      originalProjectRoot: Path,
       originalProjectPath: Path,
       cloneProjectTempFolder: Path,
       cloneProjectBaseFolder: Path,
@@ -77,52 +75,42 @@ class Run(runMutations: RunMutations, pwd: File) {
       for {
         filesToMutateEither <- {
           if (config.options.onlyMutateDiff)
-            // maybe copy the .git folder so it can be used by TestMutations, etc?
-            // cp(gitFolder / ".git", cloneProjectBaseFolder / ".git")
-            runResultEither("git", Seq("rev-parse", config.options.mainBranch), path = gitFolder)
+            runResultEither("git", GitPaths.mergeBase(config.options.mainBranch), path = gitFolder)
               .flatMap {
                 case Left(commandError) =>
                   ConsoleReporter.gitFailure(commandError).map(Left(_))
-                case Right(mainHash) =>
-                  runResultEither(
-                    "git",
-                    Seq("--no-pager", "diff", "--name-only", mainHash),
-                    path = gitFolder
-                  ).flatMap {
-                    case Left(commandError) =>
-                      ConsoleReporter.gitFailure(commandError).map(Left(_))
-                    case Right(diffLines) =>
-                      val base: Seq[String] =
-                        diffLines
-                          .split("\\r?\\n")
-                          .toSeq
-                          .map(file => cloneProjectBaseFolder / RelPath(file))
-                          // TODO why sbt?
-                          .filter(file => file.ext == "scala" || file.ext == "sbt")
-                          .map(_.toString)
+                case Right(mergeBase) =>
+                  runResultEither("git", GitPaths.changedFiles(mergeBase), path = gitFolder)
+                    .flatMap {
+                      case Left(commandError) =>
+                        ConsoleReporter.gitFailure(commandError).map(Left(_))
+                      case Right(output) =>
+                        val base = GitPaths.mutationCandidates(
+                          output,
+                          cloneProjectBaseFolder,
+                          projectRealPath
+                        )
 
-                      if (base.isEmpty)
-                        succeed(Right(("", base)))
-                      else
-                        for {
-                          copyResult <- copyFilesToTempFolder(
-                            originalProjectRoot = originalProjectRoot,
-                            originalProjectPath = originalProjectPath,
-                            projectRealPath = projectRealPath,
-                            copyGitFolder = config.options.copyGitFolder,
-                          )
-                          result <- optimiseFilesToMutate(
-                            base,
-                            copyResult,
-                            projectRealPath,
-                            config.filesToMutate
-                          )
-                        } yield result
-                  }
+                        if (base.isEmpty)
+                          succeed(Right(("", base)))
+                        else
+                          for {
+                            copyResult <- copyFilesToTempFolder(
+                              originalProjectPath = originalProjectPath,
+                              projectRealPath = projectRealPath,
+                              copyGitFolder = config.options.copyGitFolder,
+                            )
+                            result <- optimiseFilesToMutate(
+                              base,
+                              copyResult,
+                              projectRealPath,
+                              config.filesToMutate
+                            )
+                          } yield result
+                    }
               }
           else
             copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = config.options.copyGitFolder,
@@ -277,7 +265,7 @@ class Run(runMutations: RunMutations, pwd: File) {
                   if (_)
                     succeed(base.filter(_ == configFileOrFolderToMutateStr))
                   else
-                    succeed(base.filter(_.startsWith(configFileOrFolderToMutateStr)))
+                    succeed(base.filter(file => Path(file).startsWith(configFileOrFolderToMutate)))
                 ).map(baseFiltered => Right((configFileOrFolderToMutateStr, baseFiltered)))
             }
         } yield result
@@ -305,16 +293,15 @@ class Run(runMutations: RunMutations, pwd: File) {
   }
 
   private[run] def copyFilesToTempFolder(
-      originalProjectRoot: Path,
       originalProjectPath: Path,
       projectRealPath: Path,
       copyGitFolder: Boolean,
   ): Instruction[Either[ExitCode, Unit]] =
     for {
-      // Copy only the files tracked by git into our temporary folder
+      // Copy tracked files and untracked files that Git does not ignore.
       gitResultEither <- runResultEither(
         "git",
-        Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+        GitPaths.projectFiles,
         path = originalProjectPath
       )
       result <- gitResultEither match {
@@ -335,12 +322,10 @@ class Run(runMutations: RunMutations, pwd: File) {
             case Left(exit) =>
               succeed(Left(exit))
             case Right(_) =>
-              def filesToCopy: Seq[RelPath] =
-                gitResult.split("\\r?\\n").map(RelPath(_)).toSeq
               for {
                 copyResult <- copyRelativeFiles(
-                  filesToCopy,
-                  originalProjectRoot,
+                  GitPaths.decode(gitResult),
+                  originalProjectPath,
                   projectRealPath
                 )
                 copyStatus <- copyResult match {

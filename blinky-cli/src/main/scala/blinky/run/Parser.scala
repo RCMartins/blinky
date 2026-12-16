@@ -114,7 +114,7 @@ object Parser {
         .action { (onlyMutateDiff, config) =>
           config.add(_.modify(_.options.onlyMutateDiff).setTo(onlyMutateDiff))
         }
-        .text("If set, only mutate added and edited files in git diff against the main branch")
+        .text("Mutate files changed since the merge base with the main branch")
         .maxOccurs(1),
       opt[String]("mainBranch")
         .valueName("<branch>")
