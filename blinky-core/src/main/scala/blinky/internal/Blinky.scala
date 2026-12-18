@@ -94,45 +94,13 @@ class Blinky(config: BlinkyConfig) extends SemanticRule("Blinky") {
       fileName: String,
       mutantIndex: Int
   ): Mutant = {
-    val pos = original.pos
-    val input = pos.input.text
-
-    val mutatedSyntax = PlaceholderLambda.render(original, mutated, needsParens)
-    val mutatedInput = input.substring(0, pos.start) + mutatedSyntax + input.substring(pos.end)
-
-    val gitDiff: String = calculateGitDiff(original, mutatedInput)
-    Mutant(mutantIndex, gitDiff, fileName, original, mutated, needsParens)
-  }
-
-  private[internal] def calculateGitDiff(original: Term, mutatedInput: String): String =
-    mutantsOutputFileOpt match {
-      case None =>
-        ""
-      case Some(_) =>
-        File.temporaryFile() { originalFile =>
-          originalFile.writeText(original.pos.input.text)
-
-          File.temporaryFile() { mutatedFile =>
-            mutatedFile.writeText(mutatedInput)
-
-            val gitDiff =
-              Try(
-                os.proc(
-                  "git",
-                  "diff",
-                  "--no-index",
-                  originalFile.toString,
-                  mutatedFile.toString
-                ).call(cwd = os.pwd)
-              ).failed.get.toString
-                .split("\n")
-                .drop(5)
-                .mkString("\n")
-
-            gitDiff
-          }
-        }
+    val diff = mutantsOutputFileOpt.fold("") { _ =>
+      val pos = original.pos
+      val replacement = PlaceholderLambda.render(original, mutated, needsParens)
+      MutationDiff.render(pos.input.text, pos.start, pos.end, replacement)
     }
+    Mutant(mutantIndex, diff, fileName, original, mutated, needsParens)
+  }
 
   private[internal] def saveNewMutantsToFile(mutantsFound: Seq[Mutant]): Unit =
     mutantsOutputFileOpt.foreach { mutantsOutputFile =>
