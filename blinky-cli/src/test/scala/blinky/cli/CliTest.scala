@@ -53,7 +53,7 @@ object CliTest extends ZIOSpecDefault {
                |  --compileCommand <cmd>   The compile command to be executed by sbt/bloop before the first run
                |  --testCommand <cmd>      The test command to be executed by sbt/bloop
                |  --verbose <bool>         If set, prints out debug information. Defaults to false
-               |  --onlyMutateDiff <bool>  If set, only mutate added and edited files in git diff against the main branch
+               |  --onlyMutateDiff <bool>  Mutate files changed since the merge base with the main branch
                |  --mainBranch <branch>    Sets the main branch to compare against when using --onlyMutateDiff (default 'main')
                |  --dryRun <bool>          If set, apply mutations and compile the code but do not run the actual mutation testing
                |  --maxRunningTime <duration>

@@ -21,39 +21,31 @@ class RunMutations(
       mutantsOutputFile: String,
       options: OptionsConfig,
   ): Instruction[ExitCode] =
-    for {
-      mutationReport <- readFile(Path(mutantsOutputFile)).flatMap {
-        case Left(_) =>
-          printErrorLine(
-            s"""Blinky failed to load mutants file:
-               |$mutantsOutputFile
-               |""".stripMargin
-          ).map(_ => Seq.empty[MutantFile])
-        case Right(fileData) =>
-          val (numerator, denominator) = options.multiRun
-          succeed(
-            fileData
-              .split("\n")
-              .filter(_.nonEmpty)
-              .map(_.fromJson[MutantFile])
-              .toSeq
-              .collect {
-                case Right(mutant) if (mutant.id % denominator) == (numerator - 1) =>
-                  mutant
-              }
-          )
-      }
-      numberOfMutants = mutationReport.size
-      _ <- {
-        val numberOfFilesWithMutants = mutationReport.map(_.fileName).distinct.size
-        printLine(s"$numberOfMutants mutants found in $numberOfFilesWithMutants scala files.")
-      }
-      testResult <-
-        if (numberOfMutants == 0)
-          printLine("Try changing the mutation settings.").map(_ => ExitCode.success)
-        else
-          initializeRunMutations(projectPath, options, mutationReport)
-    } yield testResult
+    readFile(Path(mutantsOutputFile)).flatMap {
+      case Left(error) =>
+        printErrorLine(s"Blinky failed to load mutants file $mutantsOutputFile: $error")
+          .map(_ => ExitCode.failure)
+      case Right(data) =>
+        RunMutations.parseManifest(data) match {
+          case Left(error) =>
+            printErrorLine(s"Invalid mutants file $mutantsOutputFile: $error").map(_ =>
+              ExitCode.failure
+            )
+          case Right(allMutants) =>
+            val (numerator, denominator) = options.multiRun
+            val selected = allMutants.filter(_.id % denominator == numerator - 1)
+            val fileCount = selected.map(_.fileName).distinct.size
+            printLine(s"${selected.size} mutants found in $fileCount scala files.").flatMap { _ =>
+              if (selected.nonEmpty)
+                initializeRunMutations(projectPath, options, selected)
+              else if (allMutants.isEmpty && options.failOnMinimum)
+                printErrorLine("Cannot evaluate the mutation score without mutants.")
+                  .map(_ => ExitCode.failure)
+              else
+                printLine("No mutants selected for this run.").map(_ => ExitCode.success)
+            }
+        }
+    }
 
   private def initializeRunMutations(
       projectPath: Path,
@@ -159,11 +151,11 @@ class RunMutations(
           Random.shuffle(mutationReport)
         else
           mutationReport
-      initialTime = System.currentTimeMillis()
+      initialTime = System.nanoTime()
       results <- runMutations(projectPath, options, originalTestTime, mutationsToTest, initialTime)
-      totalTime = System.currentTimeMillis() - initialTime
+      totalTime = java.util.concurrent.TimeUnit.NANOSECONDS
+        .toMillis(System.nanoTime() - initialTime)
       result <- ConsoleReporter.reportMutationResult(results, totalTime, numberOfMutants, options)
-      _ <- runner.cleanRunnerAfter(projectPath, results)
     } yield
       if (result)
         ExitCode.success
@@ -177,19 +169,41 @@ class RunMutations(
       initialMutants: Seq[MutantFile],
       initialTime: Long
   ): Instruction[List[(Int, RunResult)]] = {
-    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[(Int, RunResult)]] =
+    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[(Int, RunResult)]] = {
+      val elapsed =
+        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - initialTime)
+      val remaining = options.maxRunningTime.toMillis - elapsed
       if (index >= mutants.size)
         succeed(Nil)
-      else if (System.currentTimeMillis() - initialTime > options.maxRunningTime.toMillis)
+      else if (remaining <= 0)
         printLine(
           s"Timed out - maximum of ${options.maxRunningTime} " +
             s"(this can be changed with --maxRunningTime parameter)"
         ).map(_ => Nil)
       else
         for {
-          mutantResult <- runMutant(projectPath, options, originalTestTime, mutants(index))
-          result <- loop(mutants, index + 1)
-        } yield mutantResult :: result
+          mutantResult <- runMutant(
+            projectPath,
+            options,
+            originalTestTime,
+            mutants(index),
+            remaining
+          )
+          recovered <- mutantResult._2 match {
+            case RunResult.Timeout =>
+              runner.recoverAfterTimeout(projectPath).map {
+                case Right(())   => mutantResult
+                case Left(error) => mutantResult._1 -> RunResult.RunnerError(error)
+              }
+            case _ => succeed(mutantResult)
+          }
+          result <- recovered._2 match {
+            case RunResult.RunnerError(error) =>
+              printErrorLine(s"Mutation run stopped after a runner error: $error").map(_ => Nil)
+            case _ => loop(mutants, index + 1)
+          }
+        } yield recovered :: result
+    }
 
     loop(initialMutants, index = 0)
   }
@@ -198,13 +212,21 @@ class RunMutations(
       projectPath: Path,
       options: OptionsConfig,
       originalTestTime: Long,
-      mutant: MutantFile
+      mutant: MutantFile,
+      remaining: Long
   ): Instruction[(Int, RunResult)] = {
     val id = mutant.id
     val time = System.currentTimeMillis()
 
     for {
-      testResult <- runMutantCommandLine(runner, projectPath, options, originalTestTime, mutant)
+      testResult <- runMutantCommandLine(
+        runner,
+        projectPath,
+        options,
+        originalTestTime,
+        mutant,
+        remaining
+      )
       _ <- testResult match {
         case RunResult.MutantSurvived =>
           printLine(red(s"Mutant #$id was not killed!")) *>
@@ -221,7 +243,9 @@ class RunMutations(
         case RunResult.MutantKilled =>
           printLine(green(s"Mutant #$id was killed."))
         case RunResult.Timeout =>
-          printLine(green(s"Mutant #$id timeout."))
+          printLine(s"Mutant #$id timed out.")
+        case RunResult.RunnerError(cause) =>
+          printErrorLine(s"Test runner failed for mutant #$id: $cause")
       }
       _ <-
         when(options.verbose)(
@@ -237,6 +261,7 @@ class RunMutations(
       options: OptionsConfig,
       originalTestTime: Long,
       mutant: MutantFile,
+      remaining: Long,
   ): Instruction[RunResult] = {
     val prints: Instruction[Unit] =
       when(options.verbose)(
@@ -257,20 +282,47 @@ class RunMutations(
         runBashTimeout(
           runner.fullTestCommand(options.testCommand),
           envArgs = defaultEnvArgs + (s"BLINKY_MUTATION_${mutant.id}" -> "1"),
-          timeout = (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong,
+          timeout = math
+            .min(
+              remaining,
+              (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong
+            )
+            .max(0L),
           path = projectPath
         )
 
-    runResult.map {
-      case Right(TimeoutResult.Ok)      => RunResult.MutantSurvived
-      case Right(TimeoutResult.Timeout) => RunResult.Timeout
-      case Left(_)                      => RunResult.MutantKilled
-    }
+    runResult.map(RunMutations.classifyResult(runner, _))
   }
 
 }
 
 object RunMutations {
+
+  private[run] def classifyResult(
+      runner: MutationsRunner,
+      result: Either[Throwable, TimeoutResult]
+  ): RunResult =
+    result match {
+      case Right(TimeoutResult.Ok)      => RunResult.MutantSurvived
+      case Right(TimeoutResult.Timeout) => RunResult.Timeout
+      case Left(os.SubprocessException(command)) if runner.isTestFailure(command) =>
+        RunResult.MutantKilled
+      case Left(error) => RunResult.RunnerError(error)
+    }
+
+  private[run] def parseManifest(data: String): Either[String, List[MutantFile]] =
+    data.linesIterator.zipWithIndex
+      .filterNot(_._1.trim.isEmpty)
+      .foldLeft[Either[String, List[MutantFile]]](Right(Nil)) { case (result, (line, index)) =>
+        result.flatMap { mutants =>
+          line
+            .fromJson[MutantFile]
+            .left
+            .map(error => s"line ${index + 1}: $error")
+            .map(_ :: mutants)
+        }
+      }
+      .map(_.reverse)
 
   def live: ZLayer[MutationsRunner with PrettyDiff, Nothing, RunMutations] =
     ZLayer(
