@@ -13,8 +13,16 @@ private[internal] object PlaceholderLambda {
   private def supports(body: Term): Boolean = {
     def operand(term: Term): Boolean = term match {
       case _: Term.Placeholder | _: Lit => true
-      case _                            => false
+      case infix: Term.ApplyInfix       => supportedInfix(infix)
+      case _                           => false
     }
+
+    def supportedInfix(infix: Term.ApplyInfix): Boolean =
+      (infix.targClause.values, infix.argClause.values) match {
+        case (Nil, rhs :: Nil) =>
+          operators(infix.op.value) && operand(infix.lhs) && operand(rhs)
+        case _ => false
+      }
 
     def nested(tree: Tree): Boolean = tree.parent.exists {
       case _: Term.AnonymousFunction => true
@@ -29,9 +37,7 @@ private[internal] object PlaceholderLambda {
           case _                         => false
         }
         safeContext && (body match {
-          case op: Term.ApplyInfix =>
-            operators(op.op.value) &&
-            operand(op.lhs) && op.argClause.values.size == 1 && operand(op.argClause.values.head)
+          case op: Term.ApplyInfix                                 => supportedInfix(op)
           case Term.ApplyUnary(Term.Name("!"), Term.Placeholder()) => true
           case Term.Select(Term.Placeholder(), Term.Name("trim"))  => true
           case _                                                   => false
