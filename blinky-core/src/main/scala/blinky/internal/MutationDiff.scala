@@ -5,7 +5,7 @@ private[internal] object MutationDiff {
 
   // Each mutant replaces one contiguous span. Build its hunk directly from the
   // affected lines and their context, without diffing the whole file.
-  def render(source: String, start: Int, end: Int, replacement: String): String = {
+  def render(source: String, start: Int, end: Int, replacement: String): String =
     if (source.substring(start, end) == replacement) ""
     else {
       val firstLine = source.lastIndexOf('\n', start - 1) + 1
@@ -48,5 +48,4 @@ private[internal] object MutationDiff {
       appendLines(trailing, ' ')
       result.toString
     }
-  }
 }

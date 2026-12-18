@@ -23,7 +23,9 @@ object BlinkyTest extends ZIOSpecDefault {
           val source = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
           val offset = source.indexOf("four")
           val diff = MutationDiff.render(source, offset, offset + 4, "FOUR")
-          assertTrue(diff == "@@ -2,7 +2,7 @@\n one\n two\n three\n-four\n+FOUR\n five\n six\n seven")
+          assertTrue(
+            diff == "@@ -2,7 +2,7 @@\n one\n two\n three\n-four\n+FOUR\n five\n six\n seven"
+          )
         },
         test("account for changed line counts and files without a final newline") {
           val diff = MutationDiff.render("first\nsecond", 0, 5, "new\ncontent")
