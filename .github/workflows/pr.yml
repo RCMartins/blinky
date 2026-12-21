@@ -70,10 +70,21 @@ jobs:
   mdoc-test:
     name: Run mdoc and check for warnings
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: |
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1
+        with:
+          sbt-runner-version: '1.11.7'
+          disk-cache: 'false'
+      - name: Run mdoc
+        shell: bash
+        run: |
           sbt mdoc 2>&1 | tee output.txt
           if grep -q 'warning' output.txt; then
             echo "mdoc warnings found!"
