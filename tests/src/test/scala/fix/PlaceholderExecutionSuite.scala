@@ -17,7 +17,9 @@ class PlaceholderExecutionSuite extends AnyFunSuite {
     def evaluate(env: Map[String, String]): String =
       os.proc(java, "-cp", classpath, "test.TermPlaceholder4", "8")
         .call(env = env, propagateEnv = false)
-        .out.text().trim
+        .out
+        .text()
+        .trim
 
     assert(evaluate(Map.empty) == "26")
     assert(evaluate(Map("BLINKY_MUTATION_1" -> "1")) == "-10")

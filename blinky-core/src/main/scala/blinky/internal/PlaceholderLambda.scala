@@ -14,7 +14,7 @@ private[internal] object PlaceholderLambda {
     def operand(term: Term): Boolean = term match {
       case _: Term.Placeholder | _: Lit => true
       case infix: Term.ApplyInfix       => supportedInfix(infix)
-      case _                           => false
+      case _                            => false
     }
 
     def supportedInfix(infix: Term.ApplyInfix): Boolean =
