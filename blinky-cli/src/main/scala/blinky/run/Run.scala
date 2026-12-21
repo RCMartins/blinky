@@ -50,14 +50,48 @@ class Run(runMutations: RunMutations, pwd: File) {
                 val projectRealRelPath: RelPath = originalProjectPath.relativeTo(gitFolder)
                 val projectRealPath: Path = cloneProjectBaseFolder / projectRealRelPath
 
-                runGitProject(
-                  config,
-                  gitFolder,
-                  originalProjectPath,
-                  cloneProjectTempFolder,
-                  cloneProjectBaseFolder,
-                  projectRealPath
-                )
+                def runWithReport(report: Option[ReportContext]): Instruction[ExitCode] =
+                  runGitProject(
+                    config,
+                    gitFolder,
+                    originalProjectPath,
+                    cloneProjectTempFolder,
+                    cloneProjectBaseFolder,
+                    projectRealPath,
+                    report
+                  )
+
+                config.options.reportFile match {
+                  case None       => runWithReport(None)
+                  case Some(file) =>
+                    requireSuccess(
+                      "read the Git revision",
+                      runResultEither("git", Seq("rev-parse", "HEAD"), path = gitFolder)
+                    ) { revision =>
+                      val options = config.options.copy(multiRun = (1, 1), reportFile = None)
+                      val settings = options.productElementNames
+                        .zip(options.productIterator.map(_.toString))
+                        .toMap -- Set("multiRun", "reportFile")
+                      val configuration = settings ++ Map(
+                        "projectPath" -> projectRealRelPath.toString,
+                        "filesToMutate" -> config.filesToMutate.toString,
+                        "filesToExclude" -> config.filesToExclude,
+                        "enabledMutators" -> config.mutators.enabled.mutations
+                          .map(_.name)
+                          .sorted
+                          .mkString(","),
+                        "disabledMutators" -> config.mutators.disabled.mutations
+                          .map(_.name)
+                          .sorted
+                          .mkString(",")
+                      )
+                      runWithReport(
+                        Some(
+                          ReportContext(revision, configuration, Path(file, originalProjectRoot))
+                        )
+                      )
+                    }
+                }
             }
         } yield runResult
     }
@@ -69,7 +103,8 @@ class Run(runMutations: RunMutations, pwd: File) {
       originalProjectPath: Path,
       cloneProjectTempFolder: Path,
       cloneProjectBaseFolder: Path,
-      projectRealPath: Path
+      projectRealPath: Path,
+      report: Option[ReportContext]
   ): Instruction[ExitCode] =
     requireSuccess("create the project directory", makeDirectory(cloneProjectBaseFolder)) { _ =>
       for {
@@ -127,8 +162,10 @@ class Run(runMutations: RunMutations, pwd: File) {
           case Left(exitCode) =>
             succeed(exitCode)
           case Right((_, Seq())) =>
-            ConsoleReporter.filesToMutateIsEmpty
-              .map(_ => ExitCode.success)
+            ConsoleReporter.filesToMutateIsEmpty.flatMap { _ =>
+              if (report.isEmpty) succeed(ExitCode.success)
+              else runMutations.runManifest(projectRealPath, Nil, config.options, report)
+            }
           case Right((filesToMutateStr, filesToMutateSeq)) =>
             requireSuccess("set up Coursier", Setup.setupCoursier(projectRealPath)) { coursier =>
               requireSuccess(
@@ -141,7 +178,8 @@ class Run(runMutations: RunMutations, pwd: File) {
                   projectRealPath,
                   cloneProjectTempFolder,
                   filesToMutateStr,
-                  filesToMutateSeq
+                  filesToMutateSeq,
+                  report
                 )
               }
             }
@@ -155,7 +193,8 @@ class Run(runMutations: RunMutations, pwd: File) {
       projectPath: Path,
       tempDirectory: Path,
       sourcePath: String,
-      selectedFiles: Seq[String]
+      selectedFiles: Seq[String],
+      report: Option[ReportContext]
   ): Instruction[ExitCode] = {
     val blinkyConfig = BlinkyConfig(
       mutantsOutputFile = (tempDirectory / mutantsOutputFileName).toString,
@@ -200,7 +239,7 @@ class Run(runMutations: RunMutations, pwd: File) {
           "apply the Scalafix mutation rule",
           runStream(coursier, params, path = projectPath)
         ) { _ =>
-          runMutations.run(projectPath, blinkyConfig.mutantsOutputFile, config.options)
+          runMutations.run(projectPath, blinkyConfig.mutantsOutputFile, config.options, report)
         }
       }
     }
