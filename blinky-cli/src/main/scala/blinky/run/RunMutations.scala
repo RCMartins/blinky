@@ -21,6 +21,14 @@ class RunMutations(
       mutantsOutputFile: String,
       options: OptionsConfig,
   ): Instruction[ExitCode] =
+    run(projectPath, mutantsOutputFile, options, None)
+
+  private[run] def run(
+      projectPath: Path,
+      mutantsOutputFile: String,
+      options: OptionsConfig,
+      report: Option[ReportContext],
+  ): Instruction[ExitCode] =
     readFile(Path(mutantsOutputFile)).flatMap {
       case Left(error) =>
         printErrorLine(s"Blinky failed to load mutants file $mutantsOutputFile: $error")
@@ -31,26 +39,53 @@ class RunMutations(
             printErrorLine(s"Invalid mutants file $mutantsOutputFile: $error").map(_ =>
               ExitCode.failure
             )
-          case Right(allMutants) =>
-            val (numerator, denominator) = options.multiRun
-            val selected = allMutants.filter(_.id % denominator == numerator - 1)
-            val fileCount = selected.map(_.fileName).distinct.size
-            printLine(s"${selected.size} mutants found in $fileCount scala files.").flatMap { _ =>
-              if (selected.nonEmpty)
-                initializeRunMutations(projectPath, options, selected)
-              else if (allMutants.isEmpty && options.failOnMinimum)
-                printErrorLine("Cannot evaluate the mutation score without mutants.")
-                  .map(_ => ExitCode.failure)
-              else
-                printLine("No mutants selected for this run.").map(_ => ExitCode.success)
-            }
+          case Right(allMutants) => runManifest(projectPath, allMutants, options, report)
         }
     }
+
+  private[run] def runManifest(
+      projectPath: Path,
+      allMutants: List[MutantFile],
+      options: OptionsConfig,
+      report: Option[ReportContext]
+  ): Instruction[ExitCode] = {
+    val plan =
+      if (report.nonEmpty || options.multiRun != (1, 1)) ShardReport.plan(projectPath, allMutants)
+      else Nil
+    val selected =
+      if (report.isEmpty && options.multiRun == (1, 1)) allMutants
+      else ShardReport.select(plan, options.multiRun).map(_.mutant)
+    val fileCount = selected.map(_.fileName).distinct.size
+    val policy =
+      if (report.nonEmpty && options.multiRun._2 > 1)
+        options.copy(failOnMinimum = false)
+      else options
+
+    def writeReport(results: Seq[MutantAttempt], elapsed: Long): Instruction[Boolean] =
+      report.fold[Instruction[Boolean]](succeed(true)) { context =>
+        ShardReport.write(context, plan, options, results, elapsed)
+      }
+
+    printLine(s"${selected.size} mutants found in $fileCount scala files.").flatMap { _ =>
+      if (selected.nonEmpty)
+        initializeRunMutations(projectPath, policy, selected, writeReport)
+      else
+        writeReport(Nil, 0).flatMap {
+          case false                                              => succeed(ExitCode.failure)
+          case true if allMutants.isEmpty && policy.failOnMinimum =>
+            printErrorLine("Cannot evaluate the mutation score without mutants.")
+              .map(_ => ExitCode.failure)
+          case true =>
+            printLine("No mutants selected for this run.").map(_ => ExitCode.success)
+        }
+    }
+  }
 
   private def initializeRunMutations(
       projectPath: Path,
       options: OptionsConfig,
       mutationReport: Seq[MutantFile],
+      writeReport: (Seq[MutantAttempt], Long) => Instruction[Boolean],
   ): Instruction[ExitCode] =
     runner.initializeRunner(projectPath).flatMap {
       case Left(error) =>
@@ -62,6 +97,7 @@ class RunMutations(
           projectPath,
           options,
           mutationReport,
+          writeReport,
         )
     }
 
@@ -69,6 +105,7 @@ class RunMutations(
       projectPath: Path,
       options: OptionsConfig,
       mutationReport: Seq[MutantFile],
+      writeReport: (Seq[MutantAttempt], Long) => Instruction[Boolean],
   ): Instruction[ExitCode] =
     for {
       _ <- printLine("Running tests with original config")
@@ -85,7 +122,7 @@ class RunMutations(
                  |$newIssueLink""".stripMargin
             ).map(_ => ExitCode.failure)
         case Right(_) =>
-          runInitialTests(projectPath, options, mutationReport)
+          runInitialTests(projectPath, options, mutationReport, writeReport)
       }
     } yield res
 
@@ -93,6 +130,7 @@ class RunMutations(
       projectPath: Path,
       options: OptionsConfig,
       mutationReport: Seq[MutantFile],
+      writeReport: (Seq[MutantAttempt], Long) => Instruction[Boolean],
   ): Instruction[ExitCode] =
     for {
       originalTestInitialTime <- succeed(System.currentTimeMillis())
@@ -127,6 +165,7 @@ class RunMutations(
                   options,
                   originalTestTime,
                   mutationReport,
+                  writeReport,
                 )
           } yield res
       }
@@ -136,7 +175,8 @@ class RunMutations(
       projectPath: Path,
       options: OptionsConfig,
       originalTestTime: Long,
-      mutationReport: Seq[MutantFile]
+      mutationReport: Seq[MutantFile],
+      writeReport: (Seq[MutantAttempt], Long) => Instruction[Boolean]
   ): Instruction[ExitCode] =
     for {
       _ <- printLine(
@@ -146,18 +186,25 @@ class RunMutations(
       mutationsToTest: Seq[MutantFile] =
         if (
           !options.testInOrder &&
-          originalTestTime * numberOfMutants >= options.maxRunningTime.toMillis
+          (options.reportFile.nonEmpty ||
+            originalTestTime * numberOfMutants >= options.maxRunningTime.toMillis)
         )
-          Random.shuffle(mutationReport)
+          new Random(options.seed).shuffle(mutationReport)
         else
           mutationReport
       initialTime = System.nanoTime()
       results <- runMutations(projectPath, options, originalTestTime, mutationsToTest, initialTime)
       totalTime = java.util.concurrent.TimeUnit.NANOSECONDS
         .toMillis(System.nanoTime() - initialTime)
-      result <- ConsoleReporter.reportMutationResult(results, totalTime, numberOfMutants, options)
+      written <- writeReport(results, totalTime)
+      result <- ConsoleReporter.reportMutationResult(
+        results.map(attempt => attempt.id -> attempt.result),
+        totalTime,
+        numberOfMutants,
+        options
+      )
     } yield
-      if (result)
+      if (result && written)
         ExitCode.success
       else
         ExitCode.failure
@@ -168,8 +215,8 @@ class RunMutations(
       originalTestTime: Long,
       initialMutants: Seq[MutantFile],
       initialTime: Long
-  ): Instruction[List[(Int, RunResult)]] = {
-    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[(Int, RunResult)]] = {
+  ): Instruction[List[MutantAttempt]] = {
+    def loop(mutants: Seq[MutantFile], index: Int): Instruction[List[MutantAttempt]] = {
       val elapsed =
         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - initialTime)
       val remaining = options.maxRunningTime.toMillis - elapsed
@@ -189,15 +236,15 @@ class RunMutations(
             mutants(index),
             remaining
           )
-          recovered <- mutantResult._2 match {
+          recovered <- mutantResult.result match {
             case RunResult.Timeout =>
               runner.recoverAfterTimeout(projectPath).map {
                 case Right(())   => mutantResult
-                case Left(error) => mutantResult._1 -> RunResult.RunnerError(error)
+                case Left(error) => mutantResult.copy(result = RunResult.RunnerError(error))
               }
             case _ => succeed(mutantResult)
           }
-          result <- recovered._2 match {
+          result <- recovered.result match {
             case RunResult.RunnerError(error) =>
               printErrorLine(s"Mutation run stopped after a runner error: $error").map(_ => Nil)
             case _ => loop(mutants, index + 1)
@@ -214,9 +261,9 @@ class RunMutations(
       originalTestTime: Long,
       mutant: MutantFile,
       remaining: Long
-  ): Instruction[(Int, RunResult)] = {
+  ): Instruction[MutantAttempt] = {
     val id = mutant.id
-    val time = System.currentTimeMillis()
+    val time = System.nanoTime()
 
     for {
       testResult <- runMutantCommandLine(
@@ -247,12 +294,13 @@ class RunMutations(
         case RunResult.RunnerError(cause) =>
           printErrorLine(s"Test runner failed for mutant #$id: $cause")
       }
+      duration = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - time)
       _ <-
         when(options.verbose)(
-          printLine(s"time: ${System.currentTimeMillis() - time}") *>
+          printLine(s"time: $duration") *>
             printLine("-" * 40)
         )
-    } yield id -> testResult
+    } yield MutantAttempt(id, testResult, duration)
   }
 
   private def runMutantCommandLine(
