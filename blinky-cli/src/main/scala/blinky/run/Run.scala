@@ -50,15 +50,48 @@ class Run(runMutations: RunMutations, pwd: File) {
                 val projectRealRelPath: RelPath = originalProjectPath.relativeTo(gitFolder)
                 val projectRealPath: Path = cloneProjectBaseFolder / projectRealRelPath
 
-                runGitProject(
-                  config,
-                  gitFolder,
-                  originalProjectRoot,
-                  originalProjectPath,
-                  cloneProjectTempFolder,
-                  cloneProjectBaseFolder,
-                  projectRealPath
-                )
+                def runWithReport(report: Option[ReportContext]): Instruction[ExitCode] =
+                  runGitProject(
+                    config,
+                    gitFolder,
+                    originalProjectPath,
+                    cloneProjectTempFolder,
+                    cloneProjectBaseFolder,
+                    projectRealPath,
+                    report
+                  )
+
+                config.options.reportFile match {
+                  case None       => runWithReport(None)
+                  case Some(file) =>
+                    requireSuccess(
+                      "read the Git revision",
+                      runResultEither("git", Seq("rev-parse", "HEAD"), path = gitFolder)
+                    ) { revision =>
+                      val options = config.options.copy(multiRun = (1, 1), reportFile = None)
+                      val settings = options.productElementNames
+                        .zip(options.productIterator.map(_.toString))
+                        .toMap -- Set("multiRun", "reportFile")
+                      val configuration = settings ++ Map(
+                        "projectPath" -> projectRealRelPath.toString,
+                        "filesToMutate" -> config.filesToMutate.toString,
+                        "filesToExclude" -> config.filesToExclude,
+                        "enabledMutators" -> config.mutators.enabled.mutations
+                          .map(_.name)
+                          .sorted
+                          .mkString(","),
+                        "disabledMutators" -> config.mutators.disabled.mutations
+                          .map(_.name)
+                          .sorted
+                          .mkString(",")
+                      )
+                      runWithReport(
+                        Some(
+                          ReportContext(revision, configuration, Path(file, originalProjectRoot))
+                        )
+                      )
+                    }
+                }
             }
         } yield runResult
     }
@@ -67,166 +100,160 @@ class Run(runMutations: RunMutations, pwd: File) {
   private def runGitProject(
       config: MutationsConfigValidated,
       gitFolder: Path,
-      originalProjectRoot: Path,
       originalProjectPath: Path,
       cloneProjectTempFolder: Path,
       cloneProjectBaseFolder: Path,
-      projectRealPath: Path
+      projectRealPath: Path,
+      report: Option[ReportContext]
   ): Instruction[ExitCode] =
-    for {
-      // TODO check for errors
-      _ <- makeDirectory(cloneProjectBaseFolder)
-
-      // Setup files to mutate ('scalafix --diff' does not work like I want...)
-      filesToMutateEither <- {
-        if (config.options.onlyMutateDiff)
-          // maybe copy the .git folder so it can be used by TestMutations, etc?
-          // cp(gitFolder / ".git", cloneProjectBaseFolder / ".git")
-          runResultEither("git", Seq("rev-parse", config.options.mainBranch), path = gitFolder)
-            .flatMap {
-              case Left(commandError) =>
-                ConsoleReporter.gitFailure(commandError).map(Left(_))
-              case Right(mainHash) =>
-                runResultEither(
-                  "git",
-                  Seq("--no-pager", "diff", "--name-only", mainHash),
-                  path = gitFolder
-                ).flatMap {
-                  case Left(commandError) =>
-                    ConsoleReporter.gitFailure(commandError).map(Left(_))
-                  case Right(diffLines) =>
-                    val base: Seq[String] =
-                      diffLines
-                        .split("\\r?\\n")
-                        .toSeq
-                        .map(file => cloneProjectBaseFolder / RelPath(file))
-                        // TODO why sbt?
-                        .filter(file => file.ext == "scala" || file.ext == "sbt")
-                        .map(_.toString)
-
-                    if (base.isEmpty)
-                      succeed(Right(("", base)))
-                    else
-                      for {
-                        copyResult <- copyFilesToTempFolder(
-                          originalProjectRoot = originalProjectRoot,
-                          originalProjectPath = originalProjectPath,
-                          projectRealPath = projectRealPath,
-                          copyGitFolder = config.options.copyGitFolder,
+    requireSuccess("create the project directory", makeDirectory(cloneProjectBaseFolder)) { _ =>
+      for {
+        filesToMutateEither <- {
+          if (config.options.onlyMutateDiff)
+            runResultEither("git", GitPaths.mergeBase(config.options.mainBranch), path = gitFolder)
+              .flatMap {
+                case Left(commandError) =>
+                  ConsoleReporter.gitFailure(commandError).map(Left(_))
+                case Right(mergeBase) =>
+                  runResultEither("git", GitPaths.changedFiles(mergeBase), path = gitFolder)
+                    .flatMap {
+                      case Left(commandError) =>
+                        ConsoleReporter.gitFailure(commandError).map(Left(_))
+                      case Right(output) =>
+                        val base = GitPaths.mutationCandidates(
+                          output,
+                          cloneProjectBaseFolder,
+                          projectRealPath
                         )
-                        result <- optimiseFilesToMutate(
-                          base,
-                          copyResult,
-                          projectRealPath,
-                          config.filesToMutate
-                        )
-                      } yield result
-                }
-            }
-        else
-          for {
-            // TODO check for errors
-            _ <- copyFilesToTempFolder(
-              originalProjectRoot = originalProjectRoot,
+
+                        if (base.isEmpty)
+                          succeed(Right(("", base)))
+                        else
+                          for {
+                            copyResult <- copyFilesToTempFolder(
+                              originalProjectPath = originalProjectPath,
+                              projectRealPath = projectRealPath,
+                              copyGitFolder = config.options.copyGitFolder,
+                            )
+                            result <- optimiseFilesToMutate(
+                              base,
+                              copyResult,
+                              projectRealPath,
+                              config.filesToMutate
+                            )
+                          } yield result
+                    }
+              }
+          else
+            copyFilesToTempFolder(
               originalProjectPath = originalProjectPath,
               projectRealPath = projectRealPath,
               copyGitFolder = config.options.copyGitFolder,
-            )
-            processResult <- processFilesToMutate(
-              projectRealPath,
-              config.filesToMutate
-            )
-          } yield processResult.map((_, Seq("all")))
-      }
+            ).flatMap {
+              case Left(exitCode) => succeed(Left(exitCode))
+              case Right(())      =>
+                processFilesToMutate(projectRealPath, config.filesToMutate).map(
+                  _.map((_, Seq("all")))
+                )
+            }
+        }
 
-      runResult <- filesToMutateEither match {
-        case Left(exitCode) =>
-          succeed(exitCode)
-        case Right((_, Seq())) =>
-          ConsoleReporter.filesToMutateIsEmpty
-            .map(_ => ExitCode.success)
-        case Right((filesToMutateStr, filesToMutateSeq)) =>
-          for {
-            // TODO: This should stop blinky from running if there is an error.
-            coursier <- Setup.setupCoursier(projectRealPath)
-            _ <- Setup.sbtCompileWithSemanticDB(projectRealPath)
-
-            // Setup BlinkyConfig object
-            blinkyConf: BlinkyConfig = BlinkyConfig(
-              mutantsOutputFile = (projectRealPath / mutantsOutputFileName).toString,
-              filesToMutate = filesToMutateSeq,
-              specificMutants = config.options.mutant,
-              enabledMutators = config.mutators.enabled,
-              disabledMutators = config.mutators.disabled
-            )
-
-            scalaFixConf: String =
-              SimpleBlinkyConfig.blinkyConfigEncoder
-                .write(blinkyConf)
-                .show
-                .trim
-
-            scalafixConfFile = cloneProjectTempFolder / defaultBlinkyConfFileName
-
-            // Setup our .blinky.conf file to be used by Blinky rule
-            runResult <-
-              writeFile(
-                scalafixConfFile,
-                s"""rules = $ruleName
-                   |Blinky $scalaFixConf""".stripMargin
-              ).flatMap {
-                case Left(error) =>
-                  printErrorLine(
-                    s"""Error creating temporary folder:
-                       |$error
-                       |""".stripMargin
-                  ).map(_ => ExitCode.failure)
-                case Right(_) =>
-                  runResultEither(
-                    coursier,
-                    Seq(
-                      "fetch",
-                      s"com.github.rcmartins:${ruleName.toLowerCase}_${BuildInfo.scalaMinorVersion}:${BuildInfo.version}",
-                      "-p"
-                    ),
-                    Map(
-                      "COURSIER_REPOSITORIES" -> "ivy2Local|sonatype:snapshots|sonatype:releases"
-                    ),
-                    path = projectRealPath
-                  ).flatMap {
-                    case Left(commandError) =>
-                      ConsoleReporter.gitFailure(commandError)
-                    case Right(toolPath) =>
-                      val params: Seq[String] =
-                        Seq(
-                          "launch",
-                          "scalafix",
-                          "--",
-                          if (config.options.verbose) "--verbose" else "",
-                          if (config.filesToExclude.nonEmpty)
-                            s"--exclude=${config.filesToExclude}"
-                          else
-                            "",
-                          s"--tool-classpath=$toolPath",
-                          s"--files=$filesToMutateStr",
-                          s"--config=$scalafixConfFile",
-                          "--auto-classpath=target"
-                        ).filter(_.nonEmpty)
-                      for {
-                        _ <- printLine(toolPath)
-                        // TODO check for errors:
-                        _ <- runStream(coursier, params, path = projectRealPath)
-                        runResult <- runMutations.run(
-                          projectRealPath,
-                          blinkyConf.mutantsOutputFile,
-                          config.options
-                        )
-                      } yield runResult
-                  }
+        runResult <- filesToMutateEither match {
+          case Left(exitCode) =>
+            succeed(exitCode)
+          case Right((_, Seq())) =>
+            ConsoleReporter.filesToMutateIsEmpty.flatMap { _ =>
+              if (report.isEmpty) succeed(ExitCode.success)
+              else runMutations.runManifest(projectRealPath, Nil, config.options, report)
+            }
+          case Right((filesToMutateStr, filesToMutateSeq)) =>
+            requireSuccess("set up Coursier", Setup.setupCoursier(projectRealPath)) { coursier =>
+              requireSuccess(
+                "compile with SemanticDB enabled",
+                Setup.sbtCompileWithSemanticDB(projectRealPath)
+              ) { _ =>
+                applyMutationRule(
+                  config,
+                  coursier,
+                  projectRealPath,
+                  cloneProjectTempFolder,
+                  filesToMutateStr,
+                  filesToMutateSeq,
+                  report
+                )
               }
-          } yield runResult
+            }
+        }
+      } yield runResult
+    }
+
+  private def applyMutationRule(
+      config: MutationsConfigValidated,
+      coursier: String,
+      projectPath: Path,
+      tempDirectory: Path,
+      sourcePath: String,
+      selectedFiles: Seq[String],
+      report: Option[ReportContext]
+  ): Instruction[ExitCode] = {
+    val blinkyConfig = BlinkyConfig(
+      mutantsOutputFile = (tempDirectory / mutantsOutputFileName).toString,
+      filesToMutate = selectedFiles,
+      specificMutants = config.options.mutant,
+      enabledMutators = config.mutators.enabled,
+      disabledMutators = config.mutators.disabled
+    )
+    val encodedConfig = SimpleBlinkyConfig.blinkyConfigEncoder.write(blinkyConfig).show.trim
+    val scalafixConfig = tempDirectory / defaultBlinkyConfFileName
+
+    requireSuccess(
+      "write the Scalafix configuration",
+      writeFile(scalafixConfig, s"rules = $ruleName\nBlinky $encodedConfig")
+    ) { _ =>
+      val fetchRule = runResultEither(
+        coursier,
+        Seq(
+          "fetch",
+          s"com.github.rcmartins:${ruleName.toLowerCase}_${BuildInfo.scalaMinorVersion}:${BuildInfo.version}",
+          "-p"
+        ),
+        Map(
+          "COURSIER_REPOSITORIES" -> ("ivy2Local|https://repo.maven.apache.org/maven2|" +
+            "https://central.sonatype.com/repository/maven-snapshots/")
+        ),
+        path = projectPath
+      )
+      requireSuccess("fetch the Blinky rule", fetchRule) { toolPath =>
+        val params = Seq(
+          "launch",
+          "scalafix",
+          "--",
+          if (config.options.verbose) "--verbose" else "",
+          if (config.filesToExclude.nonEmpty) s"--exclude=${config.filesToExclude}" else "",
+          s"--tool-classpath=$toolPath",
+          s"--files=$sourcePath",
+          s"--config=$scalafixConfig",
+          "--auto-classpath=target"
+        ).filter(_.nonEmpty)
+        requireSuccess(
+          "apply the Scalafix mutation rule",
+          runStream(coursier, params, path = projectPath)
+        ) { _ =>
+          runMutations.run(projectPath, blinkyConfig.mutantsOutputFile, config.options, report)
+        }
       }
-    } yield runResult
+    }
+  }
+
+  private[run] def requireSuccess[A](
+      stage: String,
+      instruction: Instruction[Either[Throwable, A]]
+  )(next: A => Instruction[ExitCode]): Instruction[ExitCode] =
+    instruction.flatMap {
+      case Left(error) =>
+        printErrorLine(s"Blinky could not $stage: $error").map(_ => ExitCode.failure)
+      case Right(value) => next(value)
+    }
 
   private[run] def processFilesToMutate(
       projectRealPath: Path,
@@ -277,7 +304,7 @@ class Run(runMutations: RunMutations, pwd: File) {
                   if (_)
                     succeed(base.filter(_ == configFileOrFolderToMutateStr))
                   else
-                    succeed(base.filter(_.startsWith(configFileOrFolderToMutateStr)))
+                    succeed(base.filter(file => Path(file).startsWith(configFileOrFolderToMutate)))
                 ).map(baseFiltered => Right((configFileOrFolderToMutateStr, baseFiltered)))
             }
         } yield result
@@ -305,16 +332,15 @@ class Run(runMutations: RunMutations, pwd: File) {
   }
 
   private[run] def copyFilesToTempFolder(
-      originalProjectRoot: Path,
       originalProjectPath: Path,
       projectRealPath: Path,
       copyGitFolder: Boolean,
   ): Instruction[Either[ExitCode, Unit]] =
     for {
-      // Copy only the files tracked by git into our temporary folder
+      // Copy tracked files and untracked files that Git does not ignore.
       gitResultEither <- runResultEither(
         "git",
-        Seq("ls-files", "--others", "--exclude-standard", "--cached"),
+        GitPaths.projectFiles,
         path = originalProjectPath
       )
       result <- gitResultEither match {
@@ -335,19 +361,20 @@ class Run(runMutations: RunMutations, pwd: File) {
             case Left(exit) =>
               succeed(Left(exit))
             case Right(_) =>
-              def filesToCopy: Seq[RelPath] =
-                gitResult.split("\\r?\\n").map(RelPath(_)).toSeq
               for {
                 copyResult <- copyRelativeFiles(
-                  filesToCopy,
-                  originalProjectRoot,
+                  GitPaths.decode(gitResult),
+                  originalProjectPath,
                   projectRealPath
                 )
-                _ <- copyResult match {
-                  case Left(error) => printLine(s"Error copying project files: $error")
-                  case Right(())   => empty
+                copyStatus <- copyResult match {
+                  case Left(error) =>
+                    printLine(s"Error copying project files: $error").map(_ =>
+                      Left(ExitCode.failure)
+                    )
+                  case Right(()) => succeed(Right(()))
                 }
-              } yield Right(())
+              } yield copyStatus
           }
       }
     } yield result

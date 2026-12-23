@@ -15,9 +15,18 @@ trait ExternalCalls {
       op: String,
       args: Seq[String],
       envArgs: Map[String, String],
-      timeout: Option[Long],
       path: Path
   ): Either[Throwable, String]
+
+  def runTimed(
+      op: String,
+      args: Seq[String],
+      envArgs: Map[String, String],
+      timeout: Long,
+      path: Path
+  ): Either[Throwable, blinky.run.TimeoutResult]
+
+  def removeTemporaryDirectory(path: Path): Unit
 
   def makeTemporaryDirectory(): Either[Throwable, Path]
 
