@@ -268,11 +268,6 @@ object RunMutationsTest extends ZIOSpecDefault {
     ): Instruction[Either[Throwable, String]] =
       Instruction.printLine(s"vanillaTestRun: $projectPath").map(_ => vanillaTestRunResult)
 
-    override def cleanRunnerAfter(
-        projectPath: Path,
-        results: List[(Int, RunResult)]
-    ): Instruction[Unit] =
-      Instruction.empty
   }
 
   private def dummyPrettyDiff: ZLayer[Any, Nothing, PrettyDiff] =

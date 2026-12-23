@@ -79,14 +79,6 @@ object RunMutationsSBTTest extends ZIOSpecDefault {
           )
         },
       ),
-      suite("cleanRunnerAfter")(
-        test("should be empty") {
-          testInstruction(
-            instance.cleanRunnerAfter(projectPath, Nil),
-            TestReturn(())
-          )
-        },
-      ),
     )
 
 }
