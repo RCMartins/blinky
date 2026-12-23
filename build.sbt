@@ -5,7 +5,7 @@ import sbt.util.FileInfo
 import scoverage.ScoverageKeys.coverageFailOnMinimum
 import complete.DefaultParsers._
 
-val semanticdbScalac = "4.13.10"
+val semanticdbScalac = "4.17.4"
 
 lazy val V = _root_.scalafix.sbt.BuildInfo
 inThisBuild(
