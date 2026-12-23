@@ -66,6 +66,8 @@ object CliTest extends ZIOSpecDefault {
                |  --timeoutFactor <decimal>
                |                           Time factor for each mutant test
                |  --timeout <duration>     Duration of additional flat timeout for each mutant test
+               |  --report <file>          Write a versioned JSON shard report to a new file
+               |  --seed <long>            Seed for reproducible mutant ordering (default 0)
                |  --testInOrder <bool>     If set, forces the mutants to be tested in order: 1,2,3,... (default false)
                |  --mutant <range>         Mutant indices to test. Defaults to 1-2147483647
                |""".stripMargin,

@@ -180,6 +180,16 @@ object Parser {
         }
         .text(s"Duration of additional flat timeout for each mutant test")
         .maxOccurs(1),
+      opt[String]("report")
+        .valueName("<file>")
+        .action((file, config) => config.add(_.modify(_.options.reportFile).setTo(Some(file))))
+        .text("Write a versioned JSON shard report to a new file")
+        .maxOccurs(1),
+      opt[Long]("seed")
+        .valueName("<long>")
+        .action((seed, config) => config.add(_.modify(_.options.seed).setTo(seed)))
+        .text("Seed for reproducible mutant ordering (default 0)")
+        .maxOccurs(1),
       opt[Boolean]("testInOrder")
         .valueName("<bool>")
         .action { (testInOrder, config) =>

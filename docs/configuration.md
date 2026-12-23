@@ -137,18 +137,41 @@ Default: main
 #### multiRun
 Only test the mutants of the given index, 1 <= job-index <= amount-of-jobs
 
-This parameter helps running Blinky in parallel, useful to run Blinky in independent machines.
-E.g. If you have two CI jobs that run Blinky on the same project and configuration, you can use:
-```
-# First CI job:
-blinky .blinky.conf --multiRun 1/2
+Run each shard from the same clean Git revision with the same Blinky version,
+configuration, and base ref. Blinky sorts the manifest by project-relative
+location and mutation content before assigning shards. Stable report IDs are
+one-based ranks in that manifest. The numeric IDs printed in the console still
+identify the switches in the instrumented source.
 
-# Second CI job:
-blinky .blinky.conf --multiRun 2/2
+In separate CI jobs, write one JSON report per shard:
+
+```sh
+blinky .blinky.conf --multiRun 1/2 --report shard-1.json --seed 42
+blinky .blinky.conf --multiRun 2/2 --report shard-2.json --seed 42
 ```
-This makes each CI job run half the mutations without overlapping (i.e. testing the same mutant).
-The first CI will test mutants 1,3,5,7,9,...
-The second CI will test mutants 2,4,6,8,10,...
+
+Upload the reports as CI artifacts, then download them in a final job and run:
+
+```sh
+blinky aggregate-reports shard-1.json shard-2.json
+```
+
+With a report enabled on a multi-shard run, `failOnMinimum` is enforced by
+aggregation across the complete manifest. A runner error still fails its shard.
+Configure the final job to run even when a shard fails so it can diagnose
+missing artifacts. Without reports, the threshold still applies to each shard.
+
+Reports include the revision, effective configuration, Blinky version, seed,
+manifest digest, and the status, location, and elapsed time of each selected
+mutant. Untested mutants are reported explicitly and have no duration.
+Aggregation rejects missing or duplicate shards, invalid or missing mutant
+records, and reports from different manifests or configurations.
+
+`--report` writes to a new file relative to the invocation directory. Report
+mode requires the full manifest and an actual run, so it cannot be combined
+with `--mutant` or `--dryRun`. Use the same `--seed` on all jobs to reproduce
+the execution order. Use `--testInOrder=true` to skip shuffling. The default seed
+is `0`. Wall-clock timeouts and durations can still vary between machines.
 
 Format: <job-index>/<amount-of-jobs>  
 Default: 1/1

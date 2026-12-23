@@ -6,13 +6,17 @@ sidebar_label: Installation
 
 ## Requirements
 
-Every pull request is tested on a Linux machine. Lastest versions tested are:
+The pull request workflows exercise these combinations on Linux. The Scala versions
+below refer to the project being tested.
 
-* **Java: 11**
+| CI check | JDK | Scala | Build or test runner |
+| --- | --- | --- | --- |
+| Unit tests and Scalafix fixtures | 11 | @SCALA_VERSION_213@ | sbt @SBT_VERSION@ |
+| Blinky self-checks | 17 | @SCALA_VERSION_213@ | Bloop |
+| Integration examples | 17 | @SCALA_VERSION_212@ and @SCALA_VERSION_213@ | Bloop |
+| Integration example 11 | 17 | @SCALA_VERSION_212@ | sbt @SBT_VERSION@ |
 
-* **Tested Scala versions: @SCALA_VERSION_212@, @SCALA_VERSION_213@**
-
-* **Sbt: @SBT_VERSION@**
+Scala 3 is outside this CI matrix.
 
 ### Coursier
 
