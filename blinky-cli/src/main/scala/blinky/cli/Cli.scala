@@ -16,7 +16,11 @@ object Cli extends ZIOAppDefault {
 
   override def run: ZIO[ZIOAppArgs, Nothing, ExitCode] =
     ZIO.serviceWith[ZIOAppArgs](_.getArgs.toList).flatMap { args =>
-      parseAndRun(args).provide(
+      val program = args match {
+        case "aggregate-reports" :: paths => Interpreter.interpreter(ShardReport.aggregate(paths))
+        case _                            => parseAndRun(args)
+      }
+      program.provide(
         ParserModule.layer,
         CliModule.layer(File(".")),
         ExternalModule.layer

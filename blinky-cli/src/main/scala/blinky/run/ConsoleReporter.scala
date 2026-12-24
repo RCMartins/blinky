@@ -15,12 +15,17 @@ object ConsoleReporter {
   ): Instruction[Boolean] = {
     val mutantsToTestSize = results.size
     val mutantsToTestPerc = mutantsToTestSize * 100 / numberOfMutants
-    val totalKilled = results.count(_._2 != RunResult.MutantSurvived)
-    val totalNotKilled = mutantsToTestSize - totalKilled
-    val score = (totalKilled * 1000.0 / mutantsToTestSize).floor / 10.0
-    val scoreFormatted = "%4.1f".format(score)
+    val totalKilled = results.count(_._2 == RunResult.MutantKilled)
+    val totalSurvived = results.count(_._2 == RunResult.MutantSurvived)
+    val totalTimedOut = results.count(_._2 == RunResult.Timeout)
+    val totalErrors = results.count(_._2.isInstanceOf[RunResult.RunnerError])
+    val totalUntested = numberOfMutants - mutantsToTestSize
+    val score = totalKilled * 100.0 / numberOfMutants
+    val scoreFormatted = "%4.1f".format((score * 10).floor / 10)
+    val complete = totalKilled + totalSurvived == numberOfMutants
     val avgTimeFormatted = {
-      val avgTime = (totalTime / 100.0 / mutantsToTestSize).ceil / 10.0
+      val avgTime =
+        if (mutantsToTestSize == 0) 0.0 else (totalTime / 100.0 / mutantsToTestSize).ceil / 10.0
       "%3.1f".format(avgTime)
     }
 
@@ -35,14 +40,23 @@ object ConsoleReporter {
            |Average time each (seconds): $avgTimeFormatted
            |
            |Mutants Killed: ${green(totalKilled.toString)}
-           |Mutants Not Killed: ${red(totalNotKilled.toString)}
+           |Mutants Survived: ${red(totalSurvived.toString)}
+           |Mutants timed out: $totalTimedOut
+           |Runner errors: $totalErrors
+           |Mutants untested: $totalUntested
            |Score: $scoreFormatted%
            |""".stripMargin
       )
 
       result <-
-        if (options.failOnMinimum) {
-          val minimum = (options.mutationMinimum * 10.0).floor / 10.0
+        if (totalErrors > 0)
+          printLine(red("Mutation run failed because the test runner encountered an error."))
+            .map(_ => false)
+        else if (options.failOnMinimum && !complete)
+          printLine(red("Cannot satisfy the mutation threshold with an incomplete run."))
+            .map(_ => false)
+        else if (options.failOnMinimum) {
+          val minimum = options.mutationMinimum
           if (score < minimum)
             printLine(
               red(s"Mutation score is below minimum [$scoreFormatted% < $minimum%]")

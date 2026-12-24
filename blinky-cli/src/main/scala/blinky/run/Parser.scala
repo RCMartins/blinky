@@ -114,7 +114,7 @@ object Parser {
         .action { (onlyMutateDiff, config) =>
           config.add(_.modify(_.options.onlyMutateDiff).setTo(onlyMutateDiff))
         }
-        .text("If set, only mutate added and edited files in git diff against the main branch")
+        .text("Mutate files changed since the merge base with the main branch")
         .maxOccurs(1),
       opt[String]("mainBranch")
         .valueName("<branch>")
@@ -179,6 +179,16 @@ object Parser {
           config.add(_.modify(_.options.timeout).setTo(timeout))
         }
         .text(s"Duration of additional flat timeout for each mutant test")
+        .maxOccurs(1),
+      opt[String]("report")
+        .valueName("<file>")
+        .action((file, config) => config.add(_.modify(_.options.reportFile).setTo(Some(file))))
+        .text("Write a versioned JSON shard report to a new file")
+        .maxOccurs(1),
+      opt[Long]("seed")
+        .valueName("<long>")
+        .action((seed, config) => config.add(_.modify(_.options.seed).setTo(seed)))
+        .text("Seed for reproducible mutant ordering (default 0)")
         .maxOccurs(1),
       opt[Boolean]("testInOrder")
         .valueName("<bool>")

@@ -69,7 +69,7 @@ If using SBT, _Blinky_ will run: `sbt <testCommand>`
 Default: `""`
 
 #### maxRunningTime
-Maximum time to run tests.
+Time budget for mutant tests after the baseline run. Each mutant gets at most the time remaining in this budget. Process cleanup and Bloop recovery may take additional time.
 
 Default: `60 minutes`
 
@@ -91,7 +91,7 @@ When _Blinky_ mutates code, it cannot determine whether a code mutation results
 in an infinite loop (see [Halting problem](https://en.wikipedia.org/wiki/Halting_problem)).
 In order to deal with mutants that create infinite loops, the test run is terminated 
 after a certain period of time.
-_Blinky_ will consider that the mutant was **killed** in a case of a timeout.
+Blinky reports a timed-out mutant separately. It does not count it as killed.
 This period is configurable with two settings: timeout and timeoutFactor.
 Formula used:
 ```
@@ -107,41 +107,71 @@ timeoutForTestRun = netTime * timeoutFactor + timeout
 Minimum mutation score to fail (only useful if failOnMinimum is `true`).
 Value must be between 0 and 100. Can have one decimal place of precision.
 
-The mutation score is `mutations killed / total mutations tested`.
+The mutation score is `mutants killed / total mutants selected for the run`.
 E.g. If we test `200` mutations and `90` are killed by the tests the mutation score will be `45.0`.
 
 Default: `25.0`
 
 #### failOnMinimum
-Exits with non-zero code if the mutation score is below `mutationMinimum` value.
+Exits with a nonzero code if the score is below `mutationMinimum` or if any selected mutant timed out or was left untested. A runner error fails the run even when this option is disabled.
 
 Default: `false`
 
 #### onlyMutateDiff
-If set, only mutates added and edited files in git diff against the main branch.
+Selects added, edited, and renamed files inside the project by comparing the working
+tree with the merge base of `HEAD` and `mainBranch`. Staged and unstaged changes to
+tracked files are included. Deleted and untracked files are excluded from mutation
+selection. Untracked files that Git does not ignore may still be copied for the build.
+
+Selection is file-level. Blinky can mutate unchanged lines within a selected file.
 
 Default: false
 
 #### mainBranch
 Sets the main branch to compare against when using `onlyMutateDiff` option.
 
+In CI, fetch the base ref and enough Git history to find the merge base.
+
 Default: main
 
 #### multiRun
 Only test the mutants of the given index, 1 <= job-index <= amount-of-jobs
 
-This parameter helps running Blinky in parallel, useful to run Blinky in independent machines.
-E.g. If you have two CI jobs that run Blinky on the same project and configuration, you can use:
-```
-# First CI job:
-blinky .blinky.conf --multiRun 1/2
+Run each shard from the same clean Git revision with the same Blinky version,
+configuration, and base ref. Blinky sorts the manifest by project-relative
+location and mutation content before assigning shards. Stable report IDs are
+one-based ranks in that manifest. The numeric IDs printed in the console still
+identify the switches in the instrumented source.
 
-# Second CI job:
-blinky .blinky.conf --multiRun 2/2
+In separate CI jobs, write one JSON report per shard:
+
+```sh
+blinky .blinky.conf --multiRun 1/2 --report shard-1.json --seed 42
+blinky .blinky.conf --multiRun 2/2 --report shard-2.json --seed 42
 ```
-This makes each CI job run half the mutations without overlapping (i.e. testing the same mutant).
-The first CI will test mutants 1,3,5,7,9,...
-The second CI will test mutants 2,4,6,8,10,...
+
+Upload the reports as CI artifacts, then download them in a final job and run:
+
+```sh
+blinky aggregate-reports shard-1.json shard-2.json
+```
+
+With a report enabled on a multi-shard run, `failOnMinimum` is enforced by
+aggregation across the complete manifest. A runner error still fails its shard.
+Configure the final job to run even when a shard fails so it can diagnose
+missing artifacts. Without reports, the threshold still applies to each shard.
+
+Reports include the revision, effective configuration, Blinky version, seed,
+manifest digest, and the status, location, and elapsed time of each selected
+mutant. Untested mutants are reported explicitly and have no duration.
+Aggregation rejects missing or duplicate shards, invalid or missing mutant
+records, and reports from different manifests or configurations.
+
+`--report` writes to a new file relative to the invocation directory. Report
+mode requires the full manifest and an actual run, so it cannot be combined
+with `--mutant` or `--dryRun`. Use the same `--seed` on all jobs to reproduce
+the execution order. Use `--testInOrder=true` to skip shuffling. The default seed
+is `0`. Wall-clock timeouts and durations can still vary between machines.
 
 Format: <job-index>/<amount-of-jobs>  
 Default: 1/1
