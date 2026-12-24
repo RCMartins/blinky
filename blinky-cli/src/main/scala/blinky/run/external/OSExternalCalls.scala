@@ -99,7 +99,7 @@ object OSExternalCalls extends ExternalCalls {
       try descendants.forEach(_.destroyForcibly())
       finally {
         descendants.close()
-        process.destroyForcibly()
+        process.destroy(shutdownGracePeriod = 0)
         val _ = process.waitFor(1000L)
       }
     }
