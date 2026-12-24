@@ -64,25 +64,37 @@ class Blinky(config: BlinkyConfig) extends SemanticRule("Blinky") {
           (Patch.replaceTree(original, replacement), mutantSeq)
         }
 
-      val (finalPatch, mutantsFound): (Seq[Patch], Seq[Seq[Mutant]]) =
-        findMutations
-          .topTreeMutations(doc.tree)
-          .flatMap { case (original, MutatedTerms(mutantsFound, needsParens)) =>
-            val mutantsSeq =
-              mutantsFound
-                .filterNot(_.structure == original.structure)
-                .flatMap { mutated =>
-                  val mutantIndex = nextIndex
-                  if (specificMutants.exists(_.contains(mutantIndex)))
-                    Some(createMutant(original, mutated, needsParens, fileName, mutantIndex))
-                  else
-                    None
-                }
-            createPatch(mutantsSeq, needsParens = needsParens)
-          }
-          .unzip
+      val profiling = sys.props.get("blinky.profile").contains("true")
+      val start = if (profiling) System.nanoTime() else 0L
+      val candidates = findMutations.topTreeMutations(doc.tree)
+      val discovery = if (profiling) System.nanoTime() - start else 0L
+      var diffNanos = 0L
+      val recordDiff: Option[Long => Unit] =
+        if (profiling) Some(elapsed => diffNanos += elapsed) else None
 
-      saveNewMutantsToFile(mutantsFound.flatten)
+      val (finalPatch, mutantsFound): (Seq[Patch], Seq[Seq[Mutant]]) =
+        candidates.flatMap { case (original, MutatedTerms(mutantsFound, needsParens)) =>
+          val mutantsSeq =
+            mutantsFound
+              .filterNot(_.structure == original.structure)
+              .flatMap { mutated =>
+                val mutantIndex = nextIndex
+                if (specificMutants.exists(_.contains(mutantIndex)))
+                  Some(
+                    createMutant(original, mutated, needsParens, fileName, mutantIndex, recordDiff)
+                  )
+                else
+                  None
+              }
+          createPatch(mutantsSeq, needsParens = needsParens)
+        }.unzip
+
+      val mutants = mutantsFound.flatten
+      if (profiling)
+        System.err.println(
+          s"blinky.profile discoveryNs=$discovery diffNs=$diffNanos mutants=${mutants.size} file=$fileName"
+        )
+      saveNewMutantsToFile(mutants)
       finalPatch.asPatch
     }
   }
@@ -92,12 +104,16 @@ class Blinky(config: BlinkyConfig) extends SemanticRule("Blinky") {
       mutated: Term,
       needsParens: Boolean,
       fileName: String,
-      mutantIndex: Int
+      mutantIndex: Int,
+      recordDiff: Option[Long => Unit]
   ): Mutant = {
     val diff = mutantsOutputFileOpt.fold("") { _ =>
       val pos = original.pos
       val replacement = PlaceholderLambda.render(original, mutated, needsParens)
-      MutationDiff.render(pos.input.text, pos.start, pos.end, replacement)
+      val start = if (recordDiff.isDefined) System.nanoTime() else 0L
+      val rendered = MutationDiff.render(pos.input.text, pos.start, pos.end, replacement)
+      recordDiff.foreach(record => record(System.nanoTime() - start))
+      rendered
     }
     Mutant(mutantIndex, diff, fileName, original, mutated, needsParens)
   }
