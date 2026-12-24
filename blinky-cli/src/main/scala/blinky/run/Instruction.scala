@@ -14,6 +14,13 @@ object Instruction {
 
   final case class PrintErrorLine[A](line: String, next: Instruction[A]) extends Instruction[A]
 
+  final case class SessionRequest[A](
+      path: Path,
+      id: Int,
+      timeout: Long,
+      next: RunResult => Instruction[A]
+  ) extends Instruction[A]
+
   final case class RunStream[A](
       op: String,
       args: Seq[String],

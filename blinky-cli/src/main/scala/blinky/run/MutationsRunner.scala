@@ -13,6 +13,19 @@ trait MutationsRunner {
 
   def fullTestCommand(testCommand: String): String
 
+  def displayCommand(testCommand: String): String =
+    s"""bash -c "${fullTestCommand(testCommand)}""""
+
+  def runTest(path: Path, command: String, id: Int, limit: Long): Instruction[RunResult] =
+    Instruction
+      .runBashTimeout(
+        fullTestCommand(command),
+        envArgs = Setup.defaultEnvArgs + (s"BLINKY_MUTATION_$id" -> "1"),
+        timeout = limit,
+        path = path
+      )
+      .map(RunMutations.classifyResult(this, _))
+
   def vanillaTestRun(
       projectPath: Path,
       testCommand: String
