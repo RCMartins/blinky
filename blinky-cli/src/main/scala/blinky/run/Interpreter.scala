@@ -22,6 +22,7 @@ object Interpreter {
       externalCalls: ExternalCalls,
       initialProgram: Instruction[A]
   ): A = {
+    val session = new external.SbtSession
     var temporaryDirectories = List.empty[os.Path]
 
     @tailrec
@@ -44,6 +45,8 @@ object Interpreter {
         case MakeDirectory(path, next) =>
           val result = externalCalls.makeDirectory(path)
           interpreterNext(next(result))
+        case SessionRequest(path, id, timeout, next) =>
+          interpreterNext(next(session.run(path, id, timeout)))
         case RunStream(op, args, envArgs, path, next) =>
           val result = externalCalls.runStream(op, args, envArgs, path)
           interpreterNext(next(result))
@@ -78,11 +81,13 @@ object Interpreter {
 
     try interpreterNext(initialProgram)
     finally
-      temporaryDirectories.foreach { directory =>
-        scala.util.Try(externalCalls.removeTemporaryDirectory(directory)).failed.foreach { error =>
-          Console.err.println(s"Could not remove temporary workspace $directory: $error")
+      try session.close()
+      finally
+        temporaryDirectories.foreach { directory =>
+          scala.util.Try(externalCalls.removeTemporaryDirectory(directory)).failed.foreach { error =>
+            Console.err.println(s"Could not remove temporary workspace $directory: $error")
+          }
         }
-      }
   }
 
 }
