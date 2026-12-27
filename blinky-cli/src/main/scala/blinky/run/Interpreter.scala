@@ -4,7 +4,6 @@ import blinky.cli.Cli.InterpreterEnvironment
 import blinky.run.Instruction._
 import blinky.run.external.ExternalCalls
 import blinky.run.modules.ExternalModule
-import os.{CommandResult, SubprocessException}
 import zio.{URIO, ZIO}
 
 import scala.annotation.tailrec
@@ -16,12 +15,16 @@ object Interpreter {
   ): URIO[InterpreterEnvironment, A] =
     for {
       externalCalls <- ZIO.serviceWithZIO[ExternalModule](_.external)
-    } yield interpreterFully(externalCalls, initialProgram)
+      result <- ZIO.attemptBlockingInterrupt(interpreterFully(externalCalls, initialProgram)).orDie
+    } yield result
 
   private def interpreterFully[A](
       externalCalls: ExternalCalls,
       initialProgram: Instruction[A]
   ): A = {
+    val session = new external.SbtSession
+    var temporaryDirectories = List.empty[os.Path]
+
     @tailrec
     def interpreterNext(program: Instruction[A]): A =
       program match {
@@ -37,20 +40,22 @@ object Interpreter {
           interpreterNext(next)
         case MakeTemporaryDirectory(next) =>
           val path = externalCalls.makeTemporaryDirectory()
+          path.foreach(directory => temporaryDirectories = directory :: temporaryDirectories)
           interpreterNext(next(path))
         case MakeDirectory(path, next) =>
           val result = externalCalls.makeDirectory(path)
           interpreterNext(next(result))
+        case SessionRequest(path, id, timeout, next) =>
+          interpreterNext(next(session.run(path, id, timeout)))
         case RunStream(op, args, envArgs, path, next) =>
           val result = externalCalls.runStream(op, args, envArgs, path)
           interpreterNext(next(result))
         case RunResultEither(op, args, envArgs, path, next) =>
-          val result = externalCalls.runResult(op, args, envArgs, None, path)
+          val result = externalCalls.runResult(op, args, envArgs, path)
           interpreterNext(next(result))
         case RunResultTimeout(op, args, envArgs, timeout, path, next) =>
-          val initialTime = System.currentTimeMillis()
-          val result = externalCalls.runResult(op, args, envArgs, Some(timeout), path)
-          interpreterNext(next(resultTimeout(result, initialTime, timeout)))
+          val result = externalCalls.runTimed(op, args, envArgs, timeout, path)
+          interpreterNext(next(result))
         case CopyInto(from, to, next) =>
           val result = externalCalls.copyInto(from, to)
           interpreterNext(next(result))
@@ -74,25 +79,15 @@ object Interpreter {
           interpreterNext(next(result))
       }
 
-    interpreterNext(initialProgram)
+    try interpreterNext(initialProgram)
+    finally
+      try session.close()
+      finally
+        temporaryDirectories.foreach { directory =>
+          scala.util.Try(externalCalls.removeTemporaryDirectory(directory)).failed.foreach { error =>
+            Console.err.println(s"Could not remove temporary workspace $directory: $error")
+          }
+        }
   }
-
-  private def resultTimeout(
-      result: Either[Throwable, String],
-      initialTime: Long,
-      timeout: Long
-  ): Either[Throwable, TimeoutResult] =
-    result match {
-      case Right(_) =>
-        Right(TimeoutResult.Ok)
-      case Left(res @ SubprocessException(CommandResult(_, _, _))) =>
-        val elapsedTime = System.currentTimeMillis() - initialTime
-        if (elapsedTime >= timeout)
-          Right(TimeoutResult.Timeout)
-        else
-          Left(res)
-      case Left(throwable) =>
-        Left(throwable)
-    }
 
 }

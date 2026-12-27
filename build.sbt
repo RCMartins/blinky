@@ -5,7 +5,7 @@ import sbt.util.FileInfo
 import scoverage.ScoverageKeys.coverageFailOnMinimum
 import complete.DefaultParsers._
 
-val semanticdbScalac = "4.13.10"
+val semanticdbScalac = "4.17.4"
 
 lazy val V = _root_.scalafix.sbt.BuildInfo
 inThisBuild(
@@ -71,7 +71,7 @@ lazy val core =
         Seq(
           "ch.epfl.scala"        %% "scalafix-core" % V.scalafixVersion,
           "com.github.pathikrit" %% "better-files"  % "3.9.2",
-          "com.lihaoyi"          %% "os-lib"        % "0.10.7",
+          "com.lihaoyi"          %% "os-lib"        % "0.11.10",
           "dev.zio"              %% "zio-json"      % "0.7.45",
           "dev.zio"              %% "zio"           % Versions.ZIO,
           "dev.zio"              %% "zio-test"      % Versions.ZIO % "test",
@@ -120,8 +120,8 @@ lazy val cli =
       libraryDependencies ++=
         Seq(
           "com.softwaremill.quicklens" %% "quicklens"                  % "1.9.15",
-          "com.geirsson"               %% "metaconfig-typesafe-config" % "0.12.0",
-          "com.geirsson"               %% "metaconfig-core"            % "0.12.0",
+          "org.scalameta"              %% "metaconfig-typesafe-config" % "0.18.8",
+          "org.scalameta"              %% "metaconfig-core"            % "0.18.8",
           "com.github.scopt"           %% "scopt"                      % "4.2.0",
           "dev.zio"                    %% "zio"                        % Versions.ZIO,
           "dev.zio"                    %% "zio-test"                   % Versions.ZIO % "test",

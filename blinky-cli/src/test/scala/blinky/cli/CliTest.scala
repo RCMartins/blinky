@@ -49,11 +49,11 @@ object CliTest extends ZIOSpecDefault {
                |  --filesToMutate <path>   The relative path to the scala src folder or files to mutate
                |  --filesToExclude <path>  The relative path to the folder or files to exclude from mutation
                |  --copyGitFolder <bool>   If set, also copies the .git folder to the temporary project directory (default false)
-               |  --testRunner <runner>    The test runner to be used by blinky, "sbt" or "bloop" (default "bloop")
+               |  --testRunner <runner>    The test runner to be used by blinky, "sbt", "sbt-persistent" or "bloop" (default "bloop")
                |  --compileCommand <cmd>   The compile command to be executed by sbt/bloop before the first run
                |  --testCommand <cmd>      The test command to be executed by sbt/bloop
                |  --verbose <bool>         If set, prints out debug information. Defaults to false
-               |  --onlyMutateDiff <bool>  If set, only mutate added and edited files in git diff against the main branch
+               |  --onlyMutateDiff <bool>  Mutate files changed since the merge base with the main branch
                |  --mainBranch <branch>    Sets the main branch to compare against when using --onlyMutateDiff (default 'main')
                |  --dryRun <bool>          If set, apply mutations and compile the code but do not run the actual mutation testing
                |  --maxRunningTime <duration>
@@ -66,6 +66,8 @@ object CliTest extends ZIOSpecDefault {
                |  --timeoutFactor <decimal>
                |                           Time factor for each mutant test
                |  --timeout <duration>     Duration of additional flat timeout for each mutant test
+               |  --report <file>          Write a versioned JSON shard report to a new file
+               |  --seed <long>            Seed for reproducible mutant ordering (default 0)
                |  --testInOrder <bool>     If set, forces the mutants to be tested in order: 1,2,3,... (default false)
                |  --mutant <range>         Mutant indices to test. Defaults to 1-2147483647
                |""".stripMargin,
@@ -250,7 +252,7 @@ object CliTest extends ZIOSpecDefault {
         } yield assertTrue(
           parser.getOut == "",
           parser.getErr == "",
-          result == Left("Invalid runner type. Should be 'sbt' or 'bloop'.")
+          result == Left("Invalid runner type. Should be 'sbt', 'sbt-persistent' or 'bloop'.")
         )
       },
       suite("using overrides parameters")(
