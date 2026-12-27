@@ -34,7 +34,7 @@ object RunMutationsSBT extends MutationsRunner {
       path = projectPath
     )
 
-  def cleanRunnerAfter(projectPath: Path, results: List[(Int, RunResult)]): Instruction[Unit] =
-    empty
+  override def isTestFailure(result: os.CommandResult): Boolean =
+    result.exitCode == 1 && outputLines(result).exists(_.trim == "[error] Failed tests:")
 
 }

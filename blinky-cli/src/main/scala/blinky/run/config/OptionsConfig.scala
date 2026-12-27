@@ -23,7 +23,9 @@ case class OptionsConfig(
     multiRun: (Int, Int),
     timeoutFactor: Double,
     timeout: Duration,
-    testInOrder: Boolean
+    testInOrder: Boolean,
+    reportFile: Option[String] = None,
+    seed: Long = 0L
 )
 
 object OptionsConfig {
@@ -50,6 +52,11 @@ object OptionsConfig {
     ConfDecoder.fromPartial[Duration]("Duration string") {
       case Conf.Str(durationStr) if Try(Duration(durationStr)).isSuccess =>
         Configured.Ok(Duration(durationStr))
+    }
+
+  implicit val longDecoder: ConfDecoder[Long] =
+    ConfDecoder.fromPartial[Long]("64-bit integer") {
+      case Conf.Num(number) if number.isValidLong => Configured.Ok(number.toLong)
     }
 
   implicit val doubleDecoder: ConfDecoder[Double] =

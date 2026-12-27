@@ -26,6 +26,9 @@ object PrettyDiff {
         projectPath: String,
         color: Boolean
     ): String = {
+      if (diffLinesStr.isEmpty)
+        return stripPathPrefix(fileName, projectPath)
+
       val header :: diffLines = diffLinesStr.split("\n").toList
       header.substring(4, header.lastIndexOf("@@")).split("[,+-]").toList.map(_.trim.toInt) match {
         case List(startLineMinus, contextLinesMinus, startLinePlus, contextLinesPlus) =>
@@ -90,6 +93,8 @@ object PrettyDiff {
                     numPlusOpt,
                     afterChanges = true
                   )
+              case line :: otherLines if line.startsWith("\\ ") =>
+                line :: addLineNumLoop(otherLines, numMinusOpt, numPlusOpt, afterChanges)
               case line :: otherLines =>
                 addLineNum(line, None, numPlusOpt) ::
                   addLineNumLoop(
