@@ -45,7 +45,28 @@ to run the tests.
 Default: `false`
 
 #### testRunner
-The test runner to use. Currently supported runners are: `bloop` and `sbt`.
+Choose `bloop`, `sbt` or the experimental `sbt-persistent` runner.
+
+For a single-project sbt 1.11.7 build using standard test tasks, try:
+
+```hocon
+options {
+  testRunner = "sbt-persistent"
+  compileCommand = "Test/compile"
+  testCommand = "test"
+}
+```
+
+Blinky installs a session command in its temporary copy of the build. After
+instrumentation it keeps sbt running and forks a new test JVM for the baseline
+and each mutant. A timeout discards the session and recompiles in a fresh one.
+Session startup, recovery and baseline each have a ten-minute limit.
+The run stops if sbt crashes or returns no suite results.
+
+Use `sbt` for multi-project builds, custom commands, overridden test tasks or
+custom test grouping. The prototype uses `Test / executeTests` directly and
+does not run custom hooks attached to `test`. Compare outcomes with `sbt`
+before using this runner to enforce a score threshold.
 
 Default: `bloop`
 

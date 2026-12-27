@@ -35,8 +35,9 @@ object Cli extends ZIOAppDefault {
           ZIO.succeed(PrintErrorLine(errorMessage, succeed(ExitCode.failure)))
         case Right(configValidated) =>
           val runner = configValidated.options.testRunner match {
-            case TestRunnerType.SBT   => RunMutationsSBT
-            case TestRunnerType.Bloop => RunMutationsBloop
+            case TestRunnerType.Persistent => PersistentSbt
+            case TestRunnerType.SBT        => RunMutationsSBT
+            case TestRunnerType.Bloop      => RunMutationsBloop
           }
           ZIO
             .serviceWith[Run](_.run(configValidated))

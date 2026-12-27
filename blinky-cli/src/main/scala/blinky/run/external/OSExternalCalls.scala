@@ -93,7 +93,7 @@ object OSExternalCalls extends ExternalCalls {
   private def check(result: os.CommandResult): os.CommandResult =
     if (result.exitCode == 0) result else throw os.SubprocessException(result)
 
-  private def terminate(process: os.SubProcess): Unit =
+  private[external] def terminate(process: os.SubProcess): Unit =
     if (process.isAlive()) {
       val descendants = process.wrapped.descendants()
       try descendants.forEach(_.destroyForcibly())

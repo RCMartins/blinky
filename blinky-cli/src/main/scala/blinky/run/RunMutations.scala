@@ -2,7 +2,6 @@ package blinky.run
 
 import blinky.internal.MutantFile
 import blinky.run.Instruction._
-import blinky.run.Setup.defaultEnvArgs
 import blinky.run.Utils._
 import blinky.run.config.OptionsConfig
 import os.Path
@@ -316,7 +315,7 @@ class RunMutations(
         for {
           _ <- printLine(
             s"> [BLINKY_MUTATION_${mutant.id}=1] " +
-              s"""bash -c "${runner.fullTestCommand(options.testCommand)}""""
+              runner.displayCommand(options.testCommand)
           )
           _ <- printLine(
             prettyDiff.prettyDiff(mutant.diff, mutant.fileName, projectPath.toString, color = true)
@@ -325,21 +324,10 @@ class RunMutations(
         } yield ()
       )
 
-    val runResult: Instruction[Either[Throwable, TimeoutResult]] =
-      prints *>
-        runBashTimeout(
-          runner.fullTestCommand(options.testCommand),
-          envArgs = defaultEnvArgs + (s"BLINKY_MUTATION_${mutant.id}" -> "1"),
-          timeout = math
-            .min(
-              remaining,
-              (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong
-            )
-            .max(0L),
-          path = projectPath
-        )
-
-    runResult.map(RunMutations.classifyResult(runner, _))
+    val limit = math
+      .min(remaining, (originalTestTime * options.timeoutFactor + options.timeout.toMillis).toLong)
+      .max(0L)
+    prints *> runner.runTest(projectPath, options.testCommand, mutant.id, limit)
   }
 
 }

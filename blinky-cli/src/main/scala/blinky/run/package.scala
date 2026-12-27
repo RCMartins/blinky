@@ -21,6 +21,8 @@ package object run {
           PrintLine(line, next.flatMap(f))
         case PrintErrorLine(line, next) =>
           PrintErrorLine(line, next.flatMap(f))
+        case SessionRequest(path, id, timeout, next) =>
+          SessionRequest(path, id, timeout, next(_: RunResult).flatMap(f))
         case RunStream(op, args, envArgs, path, next) =>
           RunStream(op, args, envArgs, path, next(_: Either[Throwable, Unit]).flatMap(f))
         case RunResultEither(op, args, envArgs, path, next) =>
