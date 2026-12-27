@@ -86,7 +86,9 @@ object Parser {
         .action { (testRunnerType, config) =>
           config.add(_.modify(_.options.testRunner).setTo(testRunnerType))
         }
-        .text("""The test runner to be used by blinky, "sbt" or "bloop" (default "bloop")""")
+        .text(
+          """The test runner to be used by blinky, "sbt", "sbt-persistent" or "bloop" (default "bloop")"""
+        )
         .maxOccurs(1),
       opt[String]("compileCommand")
         .valueName("<cmd>")

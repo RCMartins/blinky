@@ -1,0 +1,5 @@
+[75.0% >= 75.0%]
+Mutant #1 was killed.
+Mutant #2 was killed.
+Mutant #3 was killed.
+Mutant #4 was not killed!
