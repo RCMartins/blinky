@@ -41,7 +41,7 @@ inThisBuild(
 )
 
 val Versions = new {
-  val ZIO = "2.1.28"
+  val ZIO = "2.2.0"
 }
 
 lazy val stableVersion = Def.setting {
